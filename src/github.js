@@ -27,9 +27,11 @@ export function parseContributions(html, hoje = localDate()) {
     if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) continue;
     const nivel = Number(atributo(m[1], 'data-level') ?? 0);
     const id = atributo(m[1], 'id');
+    if (!qtdPorId.has(id) && nivel > 0) throw new Error('tooltips de contribuições não reconhecidos');
     dias.push({ data, nivel: Number.isFinite(nivel) ? nivel : 0, qtd: qtdPorId.get(id) ?? 0 });
   }
   if (dias.length === 0) throw new Error('formato de contribuições não reconhecido');
+  if (qtdPorId.size === 0) throw new Error('tooltips de contribuições não reconhecidos');
 
   dias.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
   const total = dias.reduce((s, d) => s + d.qtd, 0);

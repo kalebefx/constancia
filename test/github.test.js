@@ -75,3 +75,23 @@ test('get() é null sem cache e com falha', async () => {
   await g.atualizar();
   assert.equal(g.get(), null);
 });
+
+const semTooltips = html.replace(/<tool-tip[\s\S]*?<\/tool-tip>\n?/g, '');
+
+test('parseContributions: células sem tooltips lança (não vira total 0)', () => {
+  assert.ok(semTooltips.includes('data-date'));
+  assert.throws(() => parseContributions(semTooltips, '2026-11-29'));
+});
+
+test('atualizar: HTML com células mas sem tooltips mantém o cache anterior', async () => {
+  const cacheFile = tmpCache();
+  const ok = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: () => {} });
+  await ok.atualizar();
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(semTooltips), log: (m) => logs.push(m) });
+  g.iniciar(); g.parar();
+  await g.atualizar();
+  assert.equal(g.get().total, 15);
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).total, 15);
+  assert.equal(logs.length, 1);
+});
