@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { localDate, daysBetween, weekday } from './dates.js';
+import { localDate, daysBetween, weekday, addDays } from './dates.js';
 
 export class OpError extends Error {
   constructor(message) {
@@ -20,7 +20,7 @@ function texto(v, campo = 'texto') {
 }
 
 function data(v, campo = 'data') {
-  if (typeof v !== 'string' || !RE_DATA.test(v) || Number.isNaN(Date.parse(v))) {
+  if (typeof v !== 'string' || !RE_DATA.test(v) || Number.isNaN(Date.parse(v)) || addDays(v, 0) !== v) {
     throw new OpError(`${campo} inválida (use AAAA-MM-DD)`);
   }
   return v;
@@ -52,7 +52,31 @@ function checarProjetoOpcional(d, projetoId) {
 }
 
 const TIPOS = ['etapas', 'manual', 'contagem', 'periodo'];
-const STATUS = ['ativo', 'aguardando', 'arquivado'];
+const STATUS = ['ativo', 'aguardando', 'ideia', 'concluido', 'arquivado'];
+const CORES = ['verde', 'azul', 'roxo', 'laranja', 'rosa', 'ciano'];
+const PRIORIDADES = ['alta', 'normal'];
+const NO_PAINEL = ['ativo', 'aguardando'];
+
+function opcao(v, lista, campo) {
+  if (!lista.includes(v)) throw new OpError(`${campo} deve ser um de: ${lista.join(', ')}`);
+  return v;
+}
+
+function idOpcional(v) {
+  if (v === undefined) return undefined;
+  if (typeof v !== 'string' || !/^[\w.-]{1,64}$/.test(v)) throw new OpError('id inválido');
+  return v;
+}
+
+function inteiroNaoNegativo(v, campo) {
+  if (!Number.isInteger(v) || v < 0) throw new OpError(`${campo} deve ser um inteiro maior ou igual a 0`);
+  return v;
+}
+
+function idLivre(lista, id, rotulo) {
+  if (id !== undefined && (lista || []).some((x) => x.id === id)) throw new OpError(`${rotulo} já existe: ${id}`);
+  return id ?? novoId();
+}
 
 function pctInt(v, campo) {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 100) {
@@ -150,7 +174,7 @@ function nivelDoPrazo(dias) {
 }
 
 export function visaoWallpaper(d, hoje) {
-  const ativos = (d.projetos || []).filter((p) => p.status !== 'arquivado');
+  const ativos = (d.projetos || []).filter((p) => NO_PAINEL.includes(p.status));
   const projetos = [];
   for (const p of ativos) {
     if (p.mostrarNoWallpaper === false) continue;
@@ -163,7 +187,7 @@ export function visaoWallpaper(d, hoje) {
     for (const e of p.etapas || []) {
       if (!e.feita && e.prazo) todos.push({ texto: e.texto, data: e.prazo });
     }
-    for (const pr of p.prazos || []) todos.push({ texto: pr.texto, data: pr.data });
+    for (const pr of p.prazos || []) if (pr.feito !== true) todos.push({ texto: pr.texto, data: pr.data });
   }
   const prazos = todos
     .map((x) => {
@@ -173,6 +197,45 @@ export function visaoWallpaper(d, hoje) {
     .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0))
     .slice(0, 4);
   return { projetos, prazos, aparencia: d.aparencia };
+}
+
+export function resumoInicio(d, hoje) {
+  const dia = tarefasDoDia(d, hoje);
+  const projetos = d.projetos || [];
+
+  const diasFeitos = new Set();
+  for (const t of d.tarefas || []) if (t.feita && t.data <= hoje) diasFeitos.add(t.data);
+  for (const [k, ids] of Object.entries(d.recorrentesFeitas || {})) {
+    if (k <= hoje && Array.isArray(ids) && ids.length) diasFeitos.add(k);
+  }
+  let cursor = diasFeitos.has(hoje) ? hoje : addDays(hoje, -1);
+  let sequenciaDias = 0;
+  while (diasFeitos.has(cursor)) {
+    sequenciaDias++;
+    cursor = addDays(cursor, -1);
+  }
+
+  const metas = [];
+  for (const p of projetos) {
+    if (!NO_PAINEL.includes(p.status)) continue;
+    for (const pr of p.prazos || []) {
+      if (pr.feito === true) continue;
+      metas.push({ id: pr.id, texto: pr.texto, data: pr.data, dias: daysBetween(hoje, pr.data), projetoId: p.id, projetoNome: p.nome });
+    }
+  }
+  metas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+
+  const adiadasMuito = (d.tarefas || [])
+    .filter((t) => !t.feita && (t.adiamentos || 0) >= 3)
+    .map((t) => ({ id: t.id, texto: t.texto, data: t.data, adiamentos: t.adiamentos, projetoId: t.projetoId }));
+
+  return {
+    tarefasHoje: { feitas: dia.filter((t) => t.feita).length, total: dia.length },
+    sequenciaDias,
+    proximasMetas: metas.slice(0, 5),
+    projetosAtivos: projetos.filter((p) => p.status === 'ativo').length,
+    adiadasMuito,
+  };
 }
 
 // ---------- operações ----------
@@ -187,12 +250,47 @@ export const OPS = {
   adicionarTarefa(d, a = {}) {
     const t = texto(a.texto);
     const dia = data(a.data);
+    const idPedido = idOpcional(a.id);
+    const prioridade = a.prioridade === undefined ? 'normal' : opcao(a.prioridade, PRIORIDADES, 'prioridade');
+    const feita = a.feita === undefined ? false : bool(a.feita, 'feita');
+    const adiamentos = a.adiamentos === undefined ? 0 : inteiroNaoNegativo(a.adiamentos, 'adiamentos');
     return mutar(d, (n) => {
       const projetoId = checarProjetoOpcional(n, a.projetoId);
-      const item = { id: novoId(), texto: t, data: dia, feita: false };
+      const id = idLivre(n.tarefas, idPedido, 'tarefa');
+      const item = { id, texto: t, data: dia, feita, prioridade, adiamentos };
       if (projetoId) item.projetoId = projetoId;
       (n.tarefas ||= []).push(item);
       return `nova tarefa: ${t} (${dia})`;
+    });
+  },
+
+  editarTarefa(d, a = {}) {
+    const novos = {};
+    if (a.texto !== undefined) novos.texto = texto(a.texto);
+    if (a.data !== undefined) novos.data = data(a.data);
+    if (a.prioridade !== undefined) novos.prioridade = opcao(a.prioridade, PRIORIDADES, 'prioridade');
+    if (a.adiamentos !== undefined) novos.adiamentos = inteiroNaoNegativo(a.adiamentos, 'adiamentos');
+    const temProjeto = a.projetoId !== undefined;
+    if (!Object.keys(novos).length && !temProjeto) throw new OpError('informe ao menos um campo para editar');
+    return mutar(d, (n) => {
+      const t = achar(n.tarefas, a.id, 'tarefa');
+      if (temProjeto) {
+        const pid = checarProjetoOpcional(n, a.projetoId);
+        if (pid) t.projetoId = pid;
+        else delete t.projetoId;
+      }
+      Object.assign(t, novos);
+      return `editou tarefa: ${t.texto}`;
+    });
+  },
+
+  adiarTarefa(d, a = {}) {
+    const para = data(a.para, 'para');
+    return mutar(d, (n) => {
+      const t = achar(n.tarefas, a.id, 'tarefa');
+      t.data = para;
+      t.adiamentos = (t.adiamentos || 0) + 1;
+      return `adiou: ${t.texto} → ${para} (${t.adiamentos}ª vez)`;
     });
   },
 
@@ -233,9 +331,12 @@ export const OPS = {
     if (!Array.isArray(a.dias) || !a.dias.length || !a.dias.every((x) => Number.isInteger(x) && x >= 0 && x <= 6)) {
       throw new OpError('dias deve ser uma lista de números de 0 (domingo) a 6 (sábado)');
     }
+    const idPedido = idOpcional(a.id);
+    const desde = a.desde === undefined ? localDate() : data(a.desde, 'desde');
     return mutar(d, (n) => {
       const projetoId = checarProjetoOpcional(n, a.projetoId);
-      const item = { id: novoId(), texto: t, dias: [...new Set(a.dias)].sort(), desde: localDate() };
+      const id = idLivre(n.recorrentes, idPedido, 'recorrente');
+      const item = { id, texto: t, dias: [...new Set(a.dias)].sort((x, y) => x - y), desde };
       if (projetoId) item.projetoId = projetoId;
       (n.recorrentes ||= []).push(item);
       return `nova recorrente: ${t}`;
@@ -257,6 +358,9 @@ export const OPS = {
   adicionarProjeto(d, a = {}) {
     const nome = texto(a.nome, 'nome');
     const progresso = progressoValido(a.progresso);
+    const status = a.status === undefined ? 'ativo' : opcao(a.status, STATUS, 'status');
+    const cor = a.cor === undefined ? 'verde' : opcao(a.cor, CORES, 'cor');
+    if (a.nota !== undefined && typeof a.nota !== 'string') throw new OpError('nota deve ser texto');
     return mutar(d, (n) => {
       const lista = (n.projetos ||= []);
       const base = slug(nome);
@@ -265,8 +369,9 @@ export const OPS = {
       lista.push({
         id,
         nome,
-        nota: '',
-        status: 'ativo',
+        nota: a.nota ?? '',
+        status,
+        cor,
         mostrarNoWallpaper: a.mostrarNoWallpaper === undefined ? true : !!a.mostrarNoWallpaper,
         progresso,
         etapas: [],
@@ -278,7 +383,7 @@ export const OPS = {
 
   editarProjeto(d, a = {}) {
     const campos = a.campos;
-    const permitidos = ['nome', 'nota', 'status', 'mostrarNoWallpaper', 'progresso'];
+    const permitidos = ['nome', 'nota', 'status', 'cor', 'mostrarNoWallpaper', 'progresso'];
     if (!campos || typeof campos !== 'object' || !Object.keys(campos).length) {
       throw new OpError('campos é obrigatório');
     }
@@ -295,6 +400,7 @@ export const OPS = {
       if (!STATUS.includes(campos.status)) throw new OpError(`status deve ser um de: ${STATUS.join(', ')}`);
       novos.status = campos.status;
     }
+    if ('cor' in campos) novos.cor = opcao(campos.cor, CORES, 'cor');
     if ('mostrarNoWallpaper' in campos) novos.mostrarNoWallpaper = bool(campos.mostrarNoWallpaper, 'mostrarNoWallpaper');
     if ('progresso' in campos) novos.progresso = progressoValido(campos.progresso);
     return mutar(d, (n) => {
@@ -307,9 +413,11 @@ export const OPS = {
   adicionarEtapa(d, a = {}) {
     const t = texto(a.texto);
     const prazo = dataOpcional(a.prazo, 'prazo');
+    const idPedido = idOpcional(a.id);
+    const feita = a.feita === undefined ? false : bool(a.feita, 'feita');
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
-      const e = { id: novoId(), texto: t, feita: false };
+      const e = { id: idLivre(p.etapas, idPedido, 'etapa'), texto: t, feita };
       if (prazo) e.prazo = prazo;
       (p.etapas ||= []).push(e);
       return `nova etapa: ${t} (${p.nome})`;
@@ -355,10 +463,35 @@ export const OPS = {
   adicionarPrazo(d, a = {}) {
     const t = texto(a.texto);
     const dia = data(a.data);
+    const idPedido = idOpcional(a.id);
+    const feito = a.feito === undefined ? false : bool(a.feito, 'feito');
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
-      (p.prazos ||= []).push({ id: novoId(), texto: t, data: dia });
+      (p.prazos ||= []).push({ id: idLivre(p.prazos, idPedido, 'prazo'), texto: t, data: dia, feito });
       return `novo prazo: ${t} (${dia}) (${p.nome})`;
+    });
+  },
+
+  marcarPrazo(d, a = {}) {
+    const feito = bool(a.feito, 'feito');
+    return mutar(d, (n) => {
+      const p = projeto(n, a.projetoId);
+      const pr = achar(p.prazos, a.prazoId, 'prazo');
+      pr.feito = feito;
+      return `${feito ? 'concluiu' : 'desmarcou'} meta: ${pr.texto} (${p.nome})`;
+    });
+  },
+
+  editarPrazo(d, a = {}) {
+    const t = a.texto === undefined ? undefined : texto(a.texto);
+    const dia = a.data === undefined ? undefined : data(a.data);
+    if (t === undefined && dia === undefined) throw new OpError('informe texto e/ou data');
+    return mutar(d, (n) => {
+      const p = projeto(n, a.projetoId);
+      const pr = achar(p.prazos, a.prazoId, 'prazo');
+      if (t !== undefined) pr.texto = t;
+      if (dia !== undefined) pr.data = dia;
+      return `editou meta: ${pr.texto} (${p.nome})`;
     });
   },
 

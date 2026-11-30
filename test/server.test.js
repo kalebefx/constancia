@@ -141,3 +141,13 @@ test('segundo servidor na mesma porta rejeita com EADDRINUSE', async () => {
     (e) => aoErroDeEscuta(e) === 'ja-rodando',
   );
 });
+
+test('/api/inicio devolve resumoInicio', async () => {
+  const r = await json(await fetch(base + '/api/inicio'));
+  assert.deepEqual(Object.keys(r).sort(), ['adiadasMuito', 'projetosAtivos', 'proximasMetas', 'sequenciaDias', 'tarefasHoje']);
+  assert.equal(typeof r.tarefasHoje.total, 'number');
+  assert.ok(Array.isArray(r.proximasMetas) && r.proximasMetas.length <= 5);
+  const antes = r.tarefasHoje.total;
+  assert.equal((await post('/api/op/adicionarTarefa', { texto: 'inicio', data: localDate() })).status, 200);
+  assert.equal((await json(await fetch(base + '/api/inicio'))).tarefasHoje.total, antes + 1);
+});

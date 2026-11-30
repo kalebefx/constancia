@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { localDate, addDays, localIsoTimestamp } from './dates.js';
-import { OpError, tarefasDoDia, visaoWallpaper } from './ops.js';
+import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio } from './ops.js';
 import { createStore } from './store.js';
 import { createGithub } from './github.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
@@ -186,6 +186,7 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
         .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
       return enviarJson(res, 200, { dia, tarefas: tarefasDoDia(dados, dia), proximos });
     }
+    if (metodo === 'GET' && pathname === '/api/inicio') return enviarJson(res, 200, resumoInicio(store.get(), localDate()));
     if (metodo === 'GET' && pathname === '/api/wallpaper') {
       return enviarJson(res, 200, {
         ...visaoWallpaper(store.get(), localDate()),

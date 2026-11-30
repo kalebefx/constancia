@@ -1,7 +1,7 @@
 process.env.TZ = 'America/Sao_Paulo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper } from '../src/ops.js';
+import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper, resumoInicio } from '../src/ops.js';
 
 const HOJE = '2026-11-29';
 
@@ -184,4 +184,176 @@ test('OPS.definirAparencia', () => {
   assert.equal(o.data.aparencia.foto, null);
   assert.throws(() => OPS.definirAparencia(d, { escurecer: 2 }), OpError);
   assert.equal(OPS.definirAparencia(d, { foto: 'foto.jpg' }).data.aparencia.foto, 'foto.jpg');
+});
+
+// ---------- Task 6b ----------
+
+test('data: rejeita datas impossíveis (round-trip)', () => {
+  const d = base();
+  assert.throws(() => OPS.adicionarTarefa(d, { texto: 'x', data: '2026-02-31' }), OpError);
+  assert.throws(() => OPS.adicionarTarefa(d, { texto: 'x', data: '2026-13-01' }), OpError);
+  assert.throws(() => OPS.adicionarTarefa(d, { texto: 'x', data: '2026-00-10' }), OpError);
+  assert.doesNotThrow(() => OPS.adicionarTarefa(d, { texto: 'x', data: '2028-02-29' }));
+});
+
+test('adicionarRecorrente: dias ordenados numericamente', () => {
+  const r = OPS.adicionarRecorrente(base(), { texto: 'x', dias: [6, 1, 5, 0] });
+  assert.deepEqual(r.data.recorrentes.at(-1).dias, [0, 1, 5, 6]);
+});
+
+test('projetos: status ideia/concluido, cor, nota na criação', () => {
+  let d = OPS.adicionarProjeto(base(), { nome: 'Ideia X', status: 'ideia', nota: 'n', cor: 'roxo', progresso: { tipo: 'manual' } }).data;
+  const p = d.projetos.at(-1);
+  assert.deepEqual([p.status, p.nota, p.cor], ['ideia', 'n', 'roxo']);
+  d = OPS.adicionarProjeto(d, { nome: 'Padrão', progresso: { tipo: 'manual' } }).data;
+  assert.deepEqual([d.projetos.at(-1).status, d.projetos.at(-1).cor], ['ativo', 'verde']);
+  assert.throws(() => OPS.adicionarProjeto(d, { nome: 'Z', status: 'xx', progresso: { tipo: 'manual' } }), OpError);
+  assert.throws(() => OPS.adicionarProjeto(d, { nome: 'Z', cor: 'preto', progresso: { tipo: 'manual' } }), OpError);
+  d = OPS.editarProjeto(d, { id: 'a', campos: { status: 'concluido', cor: 'ciano' } }).data;
+  assert.deepEqual([d.projetos[0].status, d.projetos[0].cor], ['concluido', 'ciano']);
+  assert.throws(() => OPS.editarProjeto(d, { id: 'a', campos: { cor: 'x' } }), OpError);
+});
+
+test('prazos: feito padrão false, marcarPrazo, editarPrazo', () => {
+  let d = OPS.adicionarPrazo(base(), { projetoId: 'a', texto: 'Meta', data: '2026-12-31' }).data;
+  const pr = d.projetos[0].prazos.at(-1);
+  assert.equal(pr.feito, false);
+  const m = OPS.marcarPrazo(d, { projetoId: 'a', prazoId: pr.id, feito: true });
+  assert.equal(m.data.projetos[0].prazos.at(-1).feito, true);
+  assert.match(m.resumo, /Meta/);
+  assert.equal(d.projetos[0].prazos.at(-1).feito, false);
+  assert.throws(() => OPS.marcarPrazo(d, { projetoId: 'a', prazoId: pr.id, feito: 'sim' }), OpError);
+  assert.throws(() => OPS.marcarPrazo(d, { projetoId: 'a', prazoId: 'nada', feito: true }), OpError);
+  d = OPS.editarPrazo(d, { projetoId: 'a', prazoId: pr.id, texto: 'Meta2', data: '2027-01-02' }).data;
+  assert.deepEqual([d.projetos[0].prazos.at(-1).texto, d.projetos[0].prazos.at(-1).data], ['Meta2', '2027-01-02']);
+  assert.throws(() => OPS.editarPrazo(d, { projetoId: 'a', prazoId: pr.id }), OpError);
+  assert.throws(() => OPS.editarPrazo(d, { projetoId: 'a', prazoId: pr.id, data: '2026-02-31' }), OpError);
+  assert.throws(() => OPS.editarPrazo(d, { projetoId: 'a', prazoId: pr.id, texto: ' ' }), OpError);
+});
+
+test('tarefas: prioridade, adiamentos, editarTarefa', () => {
+  let d = OPS.adicionarTarefa(base(), { texto: 'Urgente', data: HOJE, prioridade: 'alta' }).data;
+  const t = d.tarefas.at(-1);
+  assert.deepEqual([t.prioridade, t.adiamentos], ['alta', 0]);
+  d = OPS.adicionarTarefa(d, { texto: 'Comum', data: HOJE }).data;
+  assert.deepEqual([d.tarefas.at(-1).prioridade, d.tarefas.at(-1).adiamentos], ['normal', 0]);
+  assert.throws(() => OPS.adicionarTarefa(d, { texto: 'x', data: HOJE, prioridade: 'urgentissima' }), OpError);
+
+  d = OPS.editarTarefa(d, { id: t.id, texto: 'Novo', data: '2026-12-02', projetoId: 'b', prioridade: 'normal' }).data;
+  const e = d.tarefas.find((x) => x.id === t.id);
+  assert.deepEqual([e.texto, e.data, e.projetoId, e.prioridade], ['Novo', '2026-12-02', 'b', 'normal']);
+  d = OPS.editarTarefa(d, { id: t.id, projetoId: null }).data;
+  assert.equal('projetoId' in d.tarefas.find((x) => x.id === t.id), false);
+  assert.throws(() => OPS.editarTarefa(d, { id: t.id }), OpError);
+  assert.throws(() => OPS.editarTarefa(d, { id: t.id, projetoId: 'nada' }), OpError);
+  assert.throws(() => OPS.editarTarefa(d, { id: 'nada', texto: 'x' }), OpError);
+  assert.throws(() => OPS.editarTarefa(d, { id: t.id, data: '2026-02-31' }), OpError);
+  assert.throws(() => OPS.editarTarefa(d, { id: t.id, prioridade: 'zz' }), OpError);
+});
+
+test('adiarTarefa: muda data, incrementa, resumo com ordinal; aceita qualquer data válida', () => {
+  let d = base();
+  const r1 = OPS.adiarTarefa(d, { id: 't1', para: '2026-11-30' });
+  assert.equal(r1.data.tarefas[0].data, '2026-11-30');
+  assert.equal(r1.data.tarefas[0].adiamentos, 1);
+  assert.equal(r1.resumo, 'adiou: Hoje → 2026-11-30 (1ª vez)');
+  assert.equal(d.tarefas[0].adiamentos, undefined);
+  d = OPS.adiarTarefa(r1.data, { id: 't1', para: '2026-11-20' }).data; // passado também vale
+  assert.equal(d.tarefas[0].adiamentos, 2);
+  assert.throws(() => OPS.adiarTarefa(d, { id: 't1', para: '2026-02-31' }), OpError);
+  assert.throws(() => OPS.adiarTarefa(d, { id: 'nada', para: HOJE }), OpError);
+});
+
+test('ids opcionais para desfazer; duplicado rejeitado', () => {
+  let d = base();
+  d = OPS.adicionarTarefa(d, { id: 'tx', texto: 'a', data: HOJE, feita: true, adiamentos: 2 }).data;
+  const t = d.tarefas.at(-1);
+  assert.deepEqual([t.id, t.feita, t.adiamentos], ['tx', true, 2]);
+  assert.throws(() => OPS.adicionarTarefa(d, { id: 'tx', texto: 'b', data: HOJE }), OpError);
+  d = OPS.adicionarEtapa(d, { id: 'ex', projetoId: 'a', texto: 'e', feita: true }).data;
+  assert.equal(d.projetos[0].etapas.at(-1).id, 'ex');
+  assert.equal(d.projetos[0].etapas.at(-1).feita, true);
+  assert.throws(() => OPS.adicionarEtapa(d, { id: 'e1', projetoId: 'a', texto: 'e' }), OpError);
+  d = OPS.adicionarPrazo(d, { id: 'px', projetoId: 'a', texto: 'p', data: HOJE, feito: true }).data;
+  assert.deepEqual([d.projetos[0].prazos.at(-1).id, d.projetos[0].prazos.at(-1).feito], ['px', true]);
+  assert.throws(() => OPS.adicionarPrazo(d, { id: 'px', projetoId: 'a', texto: 'p', data: HOJE }), OpError);
+  d = OPS.adicionarRecorrente(d, { id: 'rx', texto: 'r', dias: [1], desde: '2026-01-05' }).data;
+  assert.deepEqual([d.recorrentes.at(-1).id, d.recorrentes.at(-1).desde], ['rx', '2026-01-05']);
+  assert.throws(() => OPS.adicionarRecorrente(d, { id: 'rx', texto: 'r', dias: [1] }), OpError);
+  assert.throws(() => OPS.adicionarTarefa(d, { id: '', texto: 'b', data: HOJE }), OpError);
+});
+
+test('desfazer: cada op tem inversa com argumentos existentes', () => {
+  const d0 = base();
+  const t = d0.tarefas[0];
+  const rem = OPS.removerTarefa(d0, { id: t.id }).data;
+  const volta = OPS.adicionarTarefa(rem, { id: t.id, texto: t.texto, data: t.data, projetoId: t.projetoId, feita: t.feita }).data;
+  assert.deepEqual(volta.tarefas.find((x) => x.id === t.id), { ...t, prioridade: 'normal', adiamentos: 0 });
+  const adiada = OPS.adiarTarefa(d0, { id: 't1', para: '2026-12-10' }).data;
+  const desf = OPS.editarTarefa(adiada, { id: 't1', data: '2026-11-29', adiamentos: 0 }).data;
+  assert.equal(desf.tarefas[0].data, '2026-11-29');
+  assert.equal(desf.tarefas[0].adiamentos, 0);
+  assert.throws(() => OPS.editarTarefa(d0, { id: 't1', adiamentos: -1 }), OpError);
+});
+
+test('visaoWallpaper: ideia/concluido nunca aparecem; prazo feito some', () => {
+  const d = base();
+  d.projetos.push(
+    { id: 'i', nome: 'Ideia', status: 'ideia', mostrarNoWallpaper: true, progresso: { tipo: 'manual', manual: 1 }, etapas: [],
+      prazos: [{ id: 'pi', texto: 'Prazo ideia', data: '2026-11-30' }] },
+    { id: 'k', nome: 'Pronto', status: 'concluido', mostrarNoWallpaper: true, progresso: { tipo: 'manual', manual: 100 },
+      etapas: [{ id: 'ek', texto: 'Etapa pronta', feita: false, prazo: '2026-11-30' }],
+      prazos: [{ id: 'pk', texto: 'Prazo concluído', data: '2026-11-30' }] },
+  );
+  d.projetos[0].prazos[0].feito = true;
+  const v = visaoWallpaper(d, HOJE);
+  assert.deepEqual(v.projetos.map((p) => p.nome), ['Alfa', 'Beta']);
+  const textos = v.prazos.map((p) => p.texto);
+  assert.ok(!textos.includes('Prazo ideia'));
+  assert.ok(!textos.includes('Prazo concluído'));
+  assert.ok(!textos.includes('Etapa pronta'));
+  assert.ok(!textos.includes('API no ar'));
+});
+
+function baseInicio() {
+  const d = base();
+  d.projetos.push({ id: 'i', nome: 'Ideia', status: 'ideia', cor: 'rosa', progresso: { tipo: 'manual' }, etapas: [],
+    prazos: [{ id: 'pi', texto: 'da ideia', data: '2026-11-30' }] });
+  for (let n = 1; n <= 6; n++) d.projetos[0].prazos.push({ id: 'q' + n, texto: 'M' + n, data: `2027-01-0${n}` });
+  d.projetos[0].prazos[0].feito = true;
+  return d;
+}
+
+test('resumoInicio: tarefasHoje, projetosAtivos, proximasMetas', () => {
+  const r = resumoInicio(baseInicio(), HOJE);
+  assert.deepEqual(r.tarefasHoje, { feitas: 1, total: 2 }); // t1 pendente + r1 feita (r2 só segunda, r3 futura)
+  assert.equal(r.projetosAtivos, 3); // a, c, f (b aguardando, d arquivado, i ideia)
+  assert.equal(r.proximasMetas.length, 5);
+  assert.deepEqual(r.proximasMetas.map((m) => m.texto), ['Prazo oculto', 'M1', 'M2', 'M3', 'M4']);
+  assert.deepEqual(Object.keys(r.proximasMetas[0]).sort(), ['data', 'dias', 'id', 'projetoId', 'projetoNome', 'texto'].sort());
+  assert.equal(r.proximasMetas[0].dias, 2);
+});
+
+test('resumoInicio: adiadasMuito só adiamentos >= 3 e não feitas', () => {
+  let d = base();
+  for (let i = 0; i < 3; i++) {
+    assert.equal(resumoInicio(d, HOJE).adiadasMuito.length, 0, `antes da ${i + 1}ª`);
+    d = OPS.adiarTarefa(d, { id: 't1', para: '2026-12-0' + (i + 1) }).data;
+  }
+  const r = resumoInicio(d, HOJE);
+  assert.equal(r.adiadasMuito.length, 1);
+  assert.deepEqual([r.adiadasMuito[0].id, r.adiadasMuito[0].adiamentos], ['t1', 3]);
+  d = OPS.marcarTarefa(d, { id: 't1', feita: true }).data;
+  assert.equal(resumoInicio(d, HOJE).adiadasMuito.length, 0);
+});
+
+test('resumoInicio: sequenciaDias', () => {
+  const mk = (tarefas, rf = {}) => ({ ...base(), tarefas, recorrentesFeitas: rf });
+  const f = (data) => ({ id: 'f' + data, texto: 'x', data, feita: true });
+  assert.equal(resumoInicio(mk([]), HOJE).sequenciaDias, 0);
+  assert.equal(resumoInicio(mk([f('2026-11-29'), f('2026-11-28')], { '2026-11-27': ['r1'] }), HOJE).sequenciaDias, 3);
+  assert.equal(resumoInicio(mk([f('2026-11-28'), f('2026-11-27')]), HOJE).sequenciaDias, 2);
+  assert.equal(resumoInicio(mk([f('2026-11-29'), f('2026-11-27')]), HOJE).sequenciaDias, 1);
+  assert.equal(resumoInicio(mk([{ id: 'n', texto: 'x', data: '2026-11-28', feita: false }, f('2026-11-30')]), HOJE).sequenciaDias, 0);
+  assert.equal(resumoInicio(mk([], { '2026-11-29': [] }), HOJE).sequenciaDias, 0);
 });
