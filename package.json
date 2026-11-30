@@ -1,0 +1,13 @@
+{
+  "name": "painel-dev",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Painel pessoal local + wallpaper de desktop, sem dependências.",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "seed": "node scripts/seed.js"
+  },
+  "engines": { "node": ">=24" }
+}
