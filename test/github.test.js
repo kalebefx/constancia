@@ -1,0 +1,77 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { parseContributions, createGithub } from '../src/github.js';
+
+const html = fs.readFileSync(new URL('./fixtures/contributions.html', import.meta.url), 'utf8');
+
+function tmpCache() {
+  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')), 'github-cache.json');
+}
+const resp = (body, status = 200) => ({ ok: status === 200, status, text: async () => body });
+
+test('parseContributions: dias, total e sequência', () => {
+  const r = parseContributions(html, '2026-11-29');
+  assert.equal(r.dias.length, 7);
+  assert.deepEqual(r.dias[2], { data: '2026-11-25', nivel: 2, qtd: 4 });
+  assert.deepEqual(r.dias[3], { data: '2026-11-26', nivel: 1, qtd: 1 });
+  assert.deepEqual(r.dias[6], { data: '2026-11-29', nivel: 0, qtd: 0 });
+  assert.equal(r.total, 15);
+  assert.equal(r.sequencia, 4); // hoje sem commits, conta até ontem
+});
+
+test('parseContributions: sequência conta o dia de hoje quando há contribuição', () => {
+  assert.equal(parseContributions(html, '2026-11-28').sequencia, 4);
+  assert.equal(parseContributions(html, '2026-11-24').sequencia, 0);
+});
+
+test('parseContributions: HTML sem data-date lança', () => {
+  assert.throws(() => parseContributions('<html><body>Not Found</body></html>'));
+});
+
+test('atualizar: sucesso grava cache, notifica e get() devolve', async () => {
+  const cacheFile = tmpCache();
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: () => {} });
+  let n = 0;
+  g.onAtualizado(() => n++);
+  await g.atualizar();
+  assert.equal(g.get().total, 15);
+  assert.equal(n, 1);
+  assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).total, 15);
+});
+
+test('atualizar: fetch rejeitado mantém cache, não lança, loga uma vez', async () => {
+  const cacheFile = tmpCache();
+  const ok = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: () => {} });
+  await ok.atualizar();
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => { throw new Error('offline'); }, log: (m) => logs.push(m) });
+  g.iniciar(); g.parar();
+  assert.equal(g.get().total, 15); // carregado do cache
+  await g.atualizar();
+  await g.atualizar();
+  assert.equal(g.get().total, 15);
+  assert.equal(logs.length, 1);
+});
+
+test('atualizar: status não-200 e HTML irreconhecível mantêm cache', async () => {
+  const cacheFile = tmpCache();
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: (m) => logs.push(m) });
+  await g.atualizar();
+  for (const r of [resp('', 500), resp('<html>mudou</html>')]) {
+    const g2 = createGithub({ user: 'x', cacheFile, fetchFn: async () => r, log: (m) => logs.push(m) });
+    g2.iniciar(); g2.parar();
+    await g2.atualizar();
+    assert.equal(g2.get().total, 15);
+  }
+  assert.equal(logs.length, 2);
+});
+
+test('get() é null sem cache e com falha', async () => {
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), fetchFn: async () => { throw new Error('x'); }, log: () => {} });
+  await g.atualizar();
+  assert.equal(g.get(), null);
+});

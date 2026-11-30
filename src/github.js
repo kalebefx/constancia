@@ -1,0 +1,109 @@
+// Contribuições do GitHub: busca o HTML público, interpreta, guarda em cache no disco.
+// Falhas (offline, não-200, formato mudou) mantêm o cache e nunca propagam erro.
+
+import fs from 'node:fs';
+import { localDate, addDays } from './dates.js';
+
+const TRES_HORAS = 3 * 60 * 60 * 1000;
+
+function atributo(tag, nome) {
+  const m = tag.match(new RegExp(`\\s${nome}="([^"]*)"`));
+  return m ? m[1] : null;
+}
+
+export function parseContributions(html, hoje = localDate()) {
+  // Quantidades vêm das <tool-tip for="id-da-célula">N contributions on …</tool-tip>.
+  const qtdPorId = new Map();
+  for (const m of html.matchAll(/<tool-tip\b([^>]*)>([^<]*)<\/tool-tip>/g)) {
+    const alvo = atributo(m[1], 'for');
+    if (!alvo) continue;
+    const n = m[2].match(/^\s*(\d+)\s+contributions?\b/i);
+    qtdPorId.set(alvo, n ? Number(n[1]) : 0);
+  }
+
+  const dias = [];
+  for (const m of html.matchAll(/<td\b([^>]*)>/g)) {
+    const data = atributo(m[1], 'data-date');
+    if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) continue;
+    const nivel = Number(atributo(m[1], 'data-level') ?? 0);
+    const id = atributo(m[1], 'id');
+    dias.push({ data, nivel: Number.isFinite(nivel) ? nivel : 0, qtd: qtdPorId.get(id) ?? 0 });
+  }
+  if (dias.length === 0) throw new Error('formato de contribuições não reconhecido');
+
+  dias.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  const total = dias.reduce((s, d) => s + d.qtd, 0);
+
+  const qtdDe = new Map(dias.map((d) => [d.data, d.qtd]));
+  let dia = (qtdDe.get(hoje) ?? 0) > 0 ? hoje : addDays(hoje, -1);
+  let sequencia = 0;
+  while ((qtdDe.get(dia) ?? 0) > 0) {
+    sequencia++;
+    dia = addDays(dia, -1);
+  }
+  return { dias, total, sequencia };
+}
+
+export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchFn = fetch, log = console.warn }) {
+  let dados = null;
+  let timer = null;
+  let emVoo = null;
+  let falhando = false;
+  const ouvintes = [];
+
+  function carregarCache() {
+    try {
+      const c = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      if (c && Array.isArray(c.dias)) dados = c;
+    } catch { /* sem cache */ }
+  }
+
+  function gravarCache() {
+    try {
+      const tmp = `${cacheFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(dados));
+      fs.renameSync(tmp, cacheFile);
+    } catch (e) {
+      log(`github: não foi possível gravar o cache (${e.message})`);
+    }
+  }
+
+  async function buscar() {
+    try {
+      const r = await fetchFn(`https://github.com/users/${encodeURIComponent(user)}/contributions`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const novo = parseContributions(await r.text());
+      dados = novo;
+      falhando = false;
+      gravarCache();
+    } catch (e) {
+      if (!falhando) log(`github: falha ao atualizar contribuições (${e.message}); mantendo cache`);
+      falhando = true;
+      return;
+    }
+    for (const cb of ouvintes) {
+      try { cb(dados); } catch { /* ouvinte não derruba a atualização */ }
+    }
+  }
+
+  return {
+    get: () => dados,
+    atualizar() {
+      emVoo ??= buscar().finally(() => { emVoo = null; });
+      return emVoo;
+    },
+    onAtualizado(cb) { ouvintes.push(cb); },
+    iniciar() {
+      carregarCache();
+      this.atualizar();
+      if (!timer) {
+        timer = setInterval(() => this.atualizar(), intervaloMs);
+        timer.unref?.();
+      }
+    },
+    parar() {
+      if (timer) clearInterval(timer);
+      timer = null;
+    },
+  };
+}
