@@ -146,6 +146,7 @@ export const estado = {
   dia: localDate(),
   carregado: false,
   semConexao: false,
+  nome: '', // nome do usuário (config.json); vazio = sem nome nas mensagens
 };
 
 const ouvintes = new Set();

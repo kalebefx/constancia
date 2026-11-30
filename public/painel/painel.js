@@ -1,6 +1,6 @@
 // Entrada do painel: navegação por hash, cabeçalho, banner de erro, tempo real (SSE) e atalhos.
 import { h, icone, saudacao, fmtExtenso, localDate, desfazerUltimo, trocarConteudo, ehDigitavel } from './ui.js';
-import { estado, recarregar, aoMudar } from './estado.js';
+import { estado, recarregar, aoMudar, api } from './estado.js';
 import { diasEntre } from './ui.js';
 import * as inicio from './abas/inicio.js';
 import * as hoje from './abas/hoje.js';
@@ -22,6 +22,29 @@ const $ = (id) => document.getElementById(id);
 let abaAtiva = null;
 let abaDesenhada = null;
 
+// ---------- nome do usuário (config.json -> GET /api/config) ----------
+
+const tituloDa = (aba) => `${aba.rotulo} · Painel${estado.nome ? ` · ${estado.nome}` : ''}`;
+/** "~/<nome em minúsculas, sem acento>" ou "~/painel" sem nome. */
+function marcaDe(nome) {
+  const slug = nome.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return `~/${slug || 'painel'}`;
+}
+
+let configCarregada = false;
+async function carregarConfig() {
+  if (configCarregada) return;
+  try {
+    const c = await api.get('/api/config');
+    estado.nome = typeof c?.nome === 'string' ? c.nome.trim() : '';
+    configCarregada = true;
+  } catch { return; } // servidor fora: tenta de novo quando o SSE reconectar
+  $('marca-nome').textContent = marcaDe(estado.nome);
+  if (abaAtiva) document.title = tituloDa(abaAtiva);
+  desenharCabecalho();
+}
+
 // ---------- rota ----------
 
 function lerRota() {
@@ -37,7 +60,7 @@ function mudarRota({ inicial = false } = {}) {
   if (trocou) {
     abaAtiva?.mod.aoSair?.();
     abaAtiva = aba;
-    document.title = `${aba.rotulo} · Painel do usuário`;
+    document.title = tituloDa(aba);
   }
   if (sub) history.replaceState(null, '', `#${aba.id}`);
   desenharNav();
@@ -111,7 +134,7 @@ function desenharNav() {
 
 function desenharCabecalho() {
   const agora = new Date();
-  $('saudacao').textContent = `${saudacao(agora)}, usuário`;
+  $('saudacao').textContent = estado.nome ? `${saudacao(agora)}, ${estado.nome}` : saudacao(agora);
   const d = fmtExtenso(localDate(agora));
   $('data-hoje').textContent = d.charAt(0).toUpperCase() + d.slice(1);
 }
@@ -155,7 +178,7 @@ let timerSync = null;
 function conectar() {
   if (!('EventSource' in window)) { sync('ok'); return; }
   const es = new EventSource('/api/eventos');
-  es.addEventListener('open', () => { sync('ok'); recarregar(); });
+  es.addEventListener('open', () => { sync('ok'); recarregar(); carregarConfig(); });
   es.addEventListener('error', () => sync('offline'));
   es.addEventListener('mudou', () => {
     recarregar();
@@ -227,6 +250,7 @@ function iniciar() {
 
   desenharCabecalho();
   mudarRota({ inicial: true });
+  carregarConfig();
   recarregar();
   conectar();
 }

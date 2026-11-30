@@ -61,7 +61,7 @@ function mensagemConclusao(t) {
   const eraDeHoje = doDia.some((x) => x.id === t.id);
   if (eraDeHoje) {
     const faltam = doDia.filter((x) => !x.feita && x.id !== t.id).length;
-    if (faltam === 0) return 'Tudo feito por hoje. Mandou bem, usuário!';
+    if (faltam === 0) return `Tudo feito por hoje. Mandou bem${estado.nome ? `, ${estado.nome}` : ''}!`;
     return `Concluída! ${faltam === 1 ? 'Falta só 1' : `Faltam ${faltam}`} hoje.`;
   }
   return 'Tarefa concluída.';

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>Painel · usuário</title>
+  <title>Painel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%2322C55E' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="painel.css">
   <script type="module" src="painel.js"></script>
@@ -15,7 +15,7 @@
     <aside class="lateral" id="lateral" aria-label="Navegação principal">
       <div class="marca">
         <span class="marca-logo" aria-hidden="true"></span>
-        <span class="marca-nome">~/painel</span>
+        <span class="marca-nome" id="marca-nome">~/painel</span>
       </div>
       <nav aria-label="Seções do painel">
         <ul class="nav" id="nav"></ul>
@@ -32,7 +32,7 @@
       <header class="topo">
         <button type="button" class="btn-icone menu-btn" id="menu-btn" aria-label="Abrir menu" aria-expanded="false" aria-controls="lateral"></button>
         <div class="topo-texto">
-          <h1 class="saudacao" id="saudacao">Olá, usuário</h1>
+          <h1 class="saudacao" id="saudacao">Olá</h1>
           <p class="topo-data" id="data-hoje"></p>
         </div>
         <div class="sync" id="sync" role="status" data-estado="conectando">
