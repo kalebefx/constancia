@@ -66,11 +66,21 @@ export function normalizar(d) {
     tarefas,
     recorrentes,
     recorrentesFeitas: obj(o.recorrentesFeitas) || {},
-    aparencia: {
-      ...ap,
-      foto: typeof ap.foto === 'string' && ap.foto ? ap.foto : null,
-      escurecer: typeof ap.escurecer === 'number' && ap.escurecer >= 0 && ap.escurecer <= 1 ? ap.escurecer : 0.45,
-    },
+    aparencia: normalizarAparencia(ap),
+  };
+}
+
+const TROCAS = ['desligada', 'diaria', 'horaria'];
+/** Galeria: { fotos[], foto (uma das fotos ou null), escurecer 0..1, troca }. Aceita o formato antigo (só `foto`). */
+function normalizarAparencia(ap) {
+  const fotos = [...new Set(lista(ap.fotos).filter((n) => typeof n === 'string' && n))];
+  if (!fotos.length && typeof ap.foto === 'string' && ap.foto) fotos.push(ap.foto);
+  return {
+    ...ap,
+    fotos,
+    foto: fotos.includes(ap.foto) ? ap.foto : null,
+    escurecer: typeof ap.escurecer === 'number' && ap.escurecer >= 0 && ap.escurecer <= 1 ? ap.escurecer : 0.45,
+    troca: TROCAS.includes(ap.troca) ? ap.troca : 'desligada',
   };
 }
 
@@ -152,7 +162,11 @@ async function pedir(url, opcoes = {}) {
   const r = await fetch(url, { cache: 'no-store', ...opcoes });
   const tipo = r.headers.get('content-type') || '';
   const corpo = tipo.includes('application/json') ? await r.json().catch(() => null) : await r.text();
-  if (!r.ok) throw new Error((corpo && corpo.erro) || `erro ${r.status}`);
+  if (!r.ok) {
+    const erro = new Error((corpo && corpo.erro) || `erro ${r.status}`);
+    erro.status = r.status;
+    throw erro;
+  }
   return corpo;
 }
 
@@ -171,6 +185,7 @@ export const api = {
     body: texto,
   }),
   foto: (arquivo) => pedir('/api/foto', { method: 'POST', headers: { 'Content-Type': arquivo.type }, body: arquivo }),
+  removerFoto: (nome) => pedir(`/api/foto?nome=${encodeURIComponent(nome)}`, { method: 'DELETE' }),
 };
 
 let emVoo = null;
