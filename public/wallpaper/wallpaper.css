@@ -139,3 +139,6 @@ body {
   .gh-area::before { animation: none; opacity: .7 }
   .foto, .veu, .bloco { transition: none }
 }
+
+/* página oculta (Lively pausado, app em tela cheia): nada anima */
+.oculto .gh-area::before, .oculto .clock .sep { animation-play-state: paused }
