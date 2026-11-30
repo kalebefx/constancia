@@ -259,3 +259,23 @@ test('inicialização: apaga fotos órfãs de wallpaper/ e mantém as da galeria
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
+
+for (const [rotulo, escrever] of [
+  ['dados.json corrompido', (d) => fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado')],
+  ['dados.json ausente', () => {}],
+]) {
+  test(`inicialização: ${rotulo} não apaga fotos do wallpaper/`, async () => {
+    const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-orf2-'));
+    try {
+      escrever(d);
+      const w = path.join(d, 'wallpaper');
+      fs.mkdirSync(w);
+      fs.writeFileSync(path.join(w, 'fundo-aaaaaaaa.png'), 'x');
+      const s = await criarServidor({ dataDir: d, githubUser: 'x', port: 0, fetchFn: fetchFalso });
+      await s.fechar();
+      assert.deepEqual(fs.readdirSync(w), ['fundo-aaaaaaaa.png']);
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+}

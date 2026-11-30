@@ -108,7 +108,9 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
 
   const store = createStore(dataDir);
   // Órfãs (arquivo que sobrou de um DELETE que falhou ou de uma queda): apaga no início, sem derrubar nada.
+  // Só roda se dados.json carregou bem (sem erro/ausente): senão a galeria parece vazia e apagaria tudo.
   try {
+    if (store.erro()) throw new Error(`dados não carregados (${store.erro()})`);
     const pasta = path.join(dataDir, 'wallpaper');
     const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
     for (const n of fs.existsSync(pasta) ? fs.readdirSync(pasta) : []) {
