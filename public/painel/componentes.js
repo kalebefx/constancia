@@ -23,8 +23,8 @@ export function chipProjeto(projetoId, { abrir } = {}) {
 }
 
 /** <select> de projeto. `valor` '' = sem projeto. */
-export function seletorProjeto({ valor = '', onchange, rotuloVazio = 'Sem projeto', obrigatorio = false, k, id }) {
-  const projs = projetosSelecionaveis();
+export function seletorProjeto({ valor = '', onchange, rotuloVazio = 'Sem projeto', obrigatorio = false, k, id, status }) {
+  const projs = projetosSelecionaveis(status);
   // garante que o projeto atual apareça mesmo se arquivado/concluído
   const atual = valor && !projs.some((p) => p.id === valor) ? projetoPorId(valor) : null;
   const opcoes = [
@@ -179,7 +179,7 @@ export function linhaTarefa(t, { prefixo = 't', mostrarData = false, abrirProjet
     botaoIcone('lapis', `Editar: ${t.texto}`, () => editarTarefa(t)),
     botaoIcone('lixo', `Excluir: ${t.texto}`, () => excluirTarefa(t), { class: 'btn-icone-perigo' }));
   return h('li', { class: `tarefa ${t.feita ? 'feita' : ''} ${alta && !t.feita ? 'alta' : ''}` },
-    h('span', { class: 'ck-area' },
+    h('label', { class: 'ck-area' },
       h('input', {
         type: 'checkbox', class: 'ck', id: idCk, checked: !!t.feita, 'data-k': idCk,
         onchange: (e) => marcarTarefa(t, e.target.checked),

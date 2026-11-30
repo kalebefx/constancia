@@ -25,7 +25,8 @@ export const TIPOS = {
   periodo: { nome: 'Período', explica: 'Anda sozinho do início ao fim, por datas. Bom para semestre ou curso.' },
 };
 
-export const corDe = (p) => (CORES[p?.cor] || CORES.verde).hex;
+const tem = (o, k) => typeof k === 'string' && Object.hasOwn(o, k);
+export const corDe = (p) => (tem(CORES, p?.cor) ? CORES[p.cor] : CORES.verde).hex;
 
 const lista = (v) => (Array.isArray(v) ? v : []);
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
@@ -39,10 +40,10 @@ export function normalizar(d) {
     id: str(p.id),
     nome: str(p.nome, str(p.id)) || str(p.id),
     nota: str(p.nota),
-    status: STATUS[p.status] ? p.status : 'ativo',
-    cor: CORES[p.cor] ? p.cor : 'verde',
+    status: tem(STATUS, p.status) ? p.status : 'ativo',
+    cor: tem(CORES, p.cor) ? p.cor : 'verde',
     mostrarNoWallpaper: p.mostrarNoWallpaper !== false,
-    progresso: obj(p.progresso) && TIPOS[p.progresso.tipo] ? p.progresso : { tipo: 'manual' },
+    progresso: obj(p.progresso) && tem(TIPOS, p.progresso.tipo) ? p.progresso : { tipo: 'manual' },
     etapas: lista(p.etapas).filter((e) => obj(e) && e.id).map((e) => ({ ...e, texto: str(e.texto), feita: !!e.feita })),
     prazos: lista(p.prazos).filter((x) => obj(x) && x.id).map((x) => ({ ...x, texto: str(x.texto), feito: x.feito === true })),
   }));
@@ -119,9 +120,9 @@ export const projetoPorId = (id) => estado.dados.projetos.find((p) => p.id === i
 
 const ORDEM_STATUS = ['ativo', 'aguardando', 'ideia', 'concluido', 'arquivado'];
 /** Projetos que fazem sentido num seletor de "projeto" (sem arquivados nem concluídos). */
-export function projetosSelecionaveis() {
+export function projetosSelecionaveis(status = ['ativo', 'aguardando', 'ideia']) {
   return estado.dados.projetos
-    .filter((p) => ['ativo', 'aguardando', 'ideia'].includes(p.status))
+    .filter((p) => status.includes(p.status))
     .sort((a, b) => ORDEM_STATUS.indexOf(a.status) - ORDEM_STATUS.indexOf(b.status) || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
 

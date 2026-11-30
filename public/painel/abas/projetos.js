@@ -1,7 +1,7 @@
 // Aba Projetos: filtros por status, grade de cartões, gaveta de detalhes e criação de projeto.
 import {
   h, icone, cabecalho, vazio, dica, barra, botaoIcone, modal, confirmar, campo, toast, novoId,
-  chipContagem, diasEntre, fmtCurto, dataValida, abrirDialogo, trocarConteudo,
+  chipContagem, diasEntre, fmtCurto, dataValida, abrirDialogo, trocarConteudo, agendar, campoData, blurDoUsuario,
 } from '../ui.js';
 import {
   estado, executar, aoMudar, progressoDe, proximaMetaDe, projetoPorId, corDe, CORES, STATUS, TIPOS,
@@ -278,7 +278,7 @@ function blocoSituacao(p) {
     h('div', { class: 'form-linha' },
       campo('Status', h('select', {
         class: 'input', 'data-k': 'pd-status', value: p.status,
-        onchange: (e) => mudarStatus(p, e.target.value),
+        onchange: (e) => { const v = e.target.value; agendar(`status-${p.id}`, () => { const atual = projetoPorId(p.id); if (atual) mudarStatus(atual, v); }, 450); },
       }, Object.entries(STATUS).map(([k, rot]) => h('option', { value: k }, rot)))),
       h('div', { class: 'campo' },
         h('span', { class: 'campo-rot', id: 'pd-cor-rot' }, 'Cor'),
@@ -303,7 +303,7 @@ function blocoNota(p) {
     h('textarea', {
       class: 'input textarea', 'data-k': 'pd-nota', rows: 4, value: p.nota, 'aria-label': 'Anotações do projeto',
       placeholder: 'Em que pé está? O que falta? (salva sozinho)',
-      onblur: (e) => salvarNota(p.id, e.target.value),
+      onblur: (e) => { if (blurDoUsuario(e.target)) salvarNota(p.id, e.target.value); },
     }),
     h('p', { class: `salvo ${recente ? 'on' : ''}`, 'aria-live': 'polite' }, recente ? [icone('check', 14), 'salvo'] : null));
 }
@@ -323,8 +323,8 @@ function editorEtapas(p) {
   const addEtapa = async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const inT = form.querySelector('[data-draft="pd-etapa-texto"]');
-    const inP = form.querySelector('[data-draft="pd-etapa-prazo"]');
+    const inT = form.querySelector('[data-draft^="pd-etapa-texto:"]');
+    const inP = form.querySelector('[data-draft^="pd-etapa-prazo:"]');
     const texto = inT.value.trim();
     if (!texto) { inT.focus(); return; }
     const id = novoId();
@@ -339,8 +339,8 @@ function editorEtapas(p) {
     total ? h('ul', { class: 'lista-etapas' }, p.etapas.map((e) => linhaEtapa(p, e)))
       : h('p', { class: 'card-sub', text: 'Nenhuma etapa ainda. Liste os passos do projeto, do primeiro ao último.' }),
     h('form', { class: 'add-linha', onsubmit: addEtapa, 'aria-label': 'Adicionar etapa' },
-      h('input', { class: 'input', 'data-draft': 'pd-etapa-texto', placeholder: 'Nova etapa…', 'aria-label': 'Nova etapa', maxlength: 200, autocomplete: 'off' }),
-      h('input', { class: 'input input-data', type: 'date', 'data-draft': 'pd-etapa-prazo', 'aria-label': 'Prazo da etapa (opcional)', title: 'Prazo (opcional)' }),
+      h('input', { class: 'input', 'data-draft': `pd-etapa-texto:${p.id}`, placeholder: 'Nova etapa…', 'aria-label': 'Nova etapa', maxlength: 200, autocomplete: 'off' }),
+      h('input', { class: 'input input-data', type: 'date', 'data-draft': `pd-etapa-prazo:${p.id}`, 'aria-label': 'Prazo da etapa (opcional)', title: 'Prazo (opcional)' }),
       h('button', { type: 'submit', class: 'btn btn-sec', 'data-k': 'pd-etapa-add' }, icone('mais', 15), 'Adicionar')),
     h('p', { class: 'nota-rodape', text: 'O % sai das etapas marcadas. Etapas com prazo aparecem nos próximos prazos do wallpaper.' }));
 }
@@ -375,7 +375,7 @@ function linhaEtapa(p, e) {
         if (ev.key === 'Enter') { ev.preventDefault(); commit(ev.target.value); }
         if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); editandoEtapa = null; desenharDrawer(); drawerHost.querySelector(`[data-k="pd-et-tx-${CSS.escape(e.id)}"]`)?.focus(); }
       },
-      onblur: (ev) => commit(ev.target.value),
+      onblur: (ev) => { if (blurDoUsuario(ev.target)) commit(ev.target.value); },
     })
     : h('button', {
       type: 'button', class: 'etapa-tx', 'data-k': `pd-et-tx-${e.id}`, title: 'Clique para editar',
@@ -383,23 +383,19 @@ function linhaEtapa(p, e) {
     }, e.texto);
   const dias = dataValida(e.prazo) ? diasEntre(estado.dia, e.prazo) : null;
   return h('li', { class: `etapa ${e.feita ? 'feita' : ''}` },
-    h('span', { class: 'ck-area' }, h('input', {
+    h('label', { class: 'ck-area' }, h('input', {
       type: 'checkbox', class: 'ck', id: idCk, 'data-k': idCk, checked: e.feita, 'aria-label': `Concluir etapa: ${e.texto}`,
       onchange: (ev) => marcar(ev.target.checked),
     })),
     h('div', { class: 'etapa-corpo' }, texto,
       dias !== null && !e.feita ? chipContagem(dias) : null),
-    h('input', {
-      type: 'date', class: 'input input-data input-sm', value: dataValida(e.prazo) ? e.prazo : '', 'data-k': `pd-et-pz-${e.id}`,
-      'aria-label': `Prazo da etapa ${e.texto}`, title: 'Prazo (opcional)',
-      onchange: (ev) => {
-        const v = ev.target.value;
-        if (v && !dataValida(v)) return;
-        executar('editarEtapa', { projetoId: p.id, etapaId: e.id, prazo: v || null }, {
-          msg: v ? `Prazo: ${fmtCurto(v)}.` : 'Prazo removido.',
-          desfazer: [['editarEtapa', { projetoId: p.id, etapaId: e.id, prazo: dataValida(e.prazo) ? e.prazo : null }]],
-        });
-      },
+    campoData({
+      class: 'input input-data input-sm', valor: e.prazo, 'data-k': `pd-et-pz-${e.id}`,
+      'aria-label': `Prazo da etapa ${e.texto}`, title: 'Prazo (opcional). Salva ao sair do campo ou com Enter.',
+      aoConfirmar: (v) => executar('editarEtapa', { projetoId: p.id, etapaId: e.id, prazo: v || null }, {
+        msg: v ? `Prazo: ${fmtCurto(v)}.` : 'Prazo removido.',
+        desfazer: [['editarEtapa', { projetoId: p.id, etapaId: e.id, prazo: dataValida(e.prazo) ? e.prazo : null }]],
+      }),
     }),
     botaoIcone('lixo', `Excluir etapa: ${e.texto}`, remover, { class: 'btn-icone-perigo' }));
 }
@@ -413,7 +409,13 @@ function editorManual(p) {
         type: 'range', class: 'slider', min: 0, max: 100, step: 1, value: valor, 'data-k': 'pd-manual', 'aria-label': 'Porcentagem pronta',
         style: `--v:${valor}%`,
         oninput: (e) => { saida.textContent = `${e.target.value}%`; e.target.style.setProperty('--v', `${e.target.value}%`); },
-        onchange: (e) => salvarProgresso(p, { tipo: 'manual', manual: Number(e.target.value) }, `Progresso: ${e.target.value}%.`),
+        onchange: (e) => {
+          const v = Number(e.target.value);
+          agendar(`manual-${p.id}`, () => {
+            const atual = projetoPorId(p.id);
+            if (atual && atual.progresso.manual !== v) salvarProgresso(atual, { tipo: 'manual', manual: v }, `Progresso: ${v}%.`);
+          }, 450);
+        },
       }),
       saida),
     h('p', { class: 'nota-rodape', text: 'Arraste ou use as setas do teclado. Salva quando você solta.' }));
@@ -439,13 +441,13 @@ function editorContagem(p) {
         h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Menos um', 'data-k': 'pd-menos', disabled: feitos <= 0, onclick: () => salvar({ feitos: Math.max(0, feitos - 1) }) }, icone('menos', 16)),
         h('input', {
           class: 'input input-num', type: 'number', min: 0, step: 1, value: feitos, 'data-k': 'pd-feitos', 'aria-label': 'Quantos já foram feitos',
-          onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n < 0) { e.target.value = feitos; toast('Use um número igual ou maior que zero.', { erro: true }); return; } salvar({ feitos: n }); },
+          onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n < 0) { e.target.value = feitos; toast('Use um número igual ou maior que zero.', { erro: true }); return; } agendar(`feitos-${p.id}`, () => salvar({ feitos: n }), 450); },
         }),
         h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Mais um', 'data-k': 'pd-mais', onclick: () => salvar({ feitos: total !== '' ? Math.min(total, feitos + 1) : feitos + 1 }) }, icone('mais', 16))),
       h('span', { class: 'contagem-de', text: 'de' }),
       h('input', {
         class: 'input input-num', type: 'number', min: 1, step: 1, value: total, placeholder: 'total', 'data-k': 'pd-total', 'aria-label': 'Total',
-        onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n <= 0) { e.target.value = total; toast('O total precisa ser maior que zero.', { erro: true }); return; } salvar({ total: n }); },
+        onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n <= 0) { e.target.value = total; toast('O total precisa ser maior que zero.', { erro: true }); return; } agendar(`total-${p.id}`, () => salvar({ total: n }), 450); },
       }),
       h('input', {
         class: 'input input-unidade', value: unidade, placeholder: 'ex.: sprints', 'data-k': 'pd-unidade', 'aria-label': 'Unidade (opcional)', maxlength: 30,
@@ -477,8 +479,8 @@ function editorPeriodo(p) {
   }
   return h('div', { class: 'editor-prog' },
     h('div', { class: 'form-linha' },
-      campo('Início', h('input', { class: 'input', type: 'date', value: inicio, 'data-k': 'pd-ini', onchange: (e) => salvar({ inicio: e.target.value }) })),
-      campo('Fim', h('input', { class: 'input', type: 'date', value: fim, 'data-k': 'pd-fim', onchange: (e) => salvar({ fim: e.target.value }) }))),
+      campo('Início', campoData({ class: 'input', valor: inicio, 'data-k': 'pd-ini', aoConfirmar: (v) => salvar({ inicio: v }) })),
+      campo('Fim', campoData({ class: 'input', valor: fim, 'data-k': 'pd-fim', aoConfirmar: (v) => salvar({ fim: v }) }))),
     h('p', { class: 'nota-rodape', text: info }));
 }
 
@@ -494,7 +496,7 @@ function blocoProgresso(p) {
       h('label', { class: 'campo-rot', for: 'pd-tipo' }, 'Medido por'),
       h('select', {
         class: 'input input-sm', id: 'pd-tipo', 'data-k': 'pd-tipo', value: tipo,
-        onchange: (e) => mudarTipo(p, e.target.value),
+        onchange: (e) => { const v = e.target.value; agendar(`tipo-${p.id}`, () => { const atual = projetoPorId(p.id); if (atual && atual.progresso.tipo !== v) mudarTipo(atual, v); }, 450); },
       }, Object.entries(TIPOS).map(([k, t]) => h('option', { value: k }, t.nome))),
       h('span', { class: 'tipo-explica', text: TIPOS[tipo]?.explica || '' })),
     editor(p));
@@ -547,8 +549,8 @@ function blocoMetas(p) {
   const add = async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const inT = form.querySelector('[data-draft="pd-meta-texto"]');
-    const inD = form.querySelector('[data-draft="pd-meta-data"]');
+    const inT = form.querySelector('[data-draft^="pd-meta-texto:"]');
+    const inD = form.querySelector('[data-draft^="pd-meta-data:"]');
     const texto = inT.value.trim();
     if (!texto) { inT.focus(); return; }
     if (!dataValida(inD.value)) { toast('Escolha a data da meta.', { erro: true }); inD.focus(); return; }
@@ -566,7 +568,7 @@ function blocoMetas(p) {
       const idCk = `pd-mt-${pr.id}`;
       const dias = diasEntre(estado.dia, pr.data);
       return h('li', { class: `meta ${pr.feito ? 'feita' : ''}` },
-        h('span', { class: 'ck-area' }, h('input', { type: 'checkbox', class: 'ck', id: idCk, 'data-k': idCk, checked: pr.feito, onchange: (e) => marcarMeta(p, pr, e.target.checked) })),
+        h('label', { class: 'ck-area' }, h('input', { type: 'checkbox', class: 'ck', id: idCk, 'data-k': idCk, checked: pr.feito, onchange: (e) => marcarMeta(p, pr, e.target.checked) })),
         h('div', { class: 'meta-corpo' },
           h('label', { class: 'meta-tx', for: idCk, text: pr.texto }),
           h('span', { class: 'linha-sub', text: fmtCurto(pr.data) })),
@@ -576,8 +578,8 @@ function blocoMetas(p) {
           botaoIcone('lixo', `Excluir meta: ${pr.texto}`, () => excluirMeta(p, pr), { class: 'btn-icone-perigo' })));
     })) : h('p', { class: 'card-sub', text: 'Nenhuma meta ainda. Tem alguma data importante chegando?' }),
     h('form', { class: 'add-linha', onsubmit: add, 'aria-label': 'Adicionar meta' },
-      h('input', { class: 'input', 'data-draft': 'pd-meta-texto', placeholder: 'Nova meta…', 'aria-label': 'Nova meta', maxlength: 200, autocomplete: 'off' }),
-      h('input', { class: 'input input-data', type: 'date', 'data-draft': 'pd-meta-data', 'aria-label': 'Data da meta', min: estado.dia }),
+      h('input', { class: 'input', 'data-draft': `pd-meta-texto:${p.id}`, placeholder: 'Nova meta…', 'aria-label': 'Nova meta', maxlength: 200, autocomplete: 'off' }),
+      h('input', { class: 'input input-data', type: 'date', 'data-draft': `pd-meta-data:${p.id}`, 'aria-label': 'Data da meta', min: estado.dia }),
       h('button', { type: 'submit', class: 'btn btn-sec', 'data-k': 'pd-meta-add' }, icone('mais', 15), 'Adicionar')));
 }
 
@@ -588,8 +590,8 @@ function blocoTarefas(p) {
   const add = async (e) => {
     e.preventDefault();
     const form = e.currentTarget;
-    const inT = form.querySelector('[data-draft="pd-tarefa-texto"]');
-    const inD = form.querySelector('[data-draft="pd-tarefa-data"]');
+    const inT = form.querySelector('[data-draft^="pd-tarefa-texto:"]');
+    const inD = form.querySelector('[data-draft^="pd-tarefa-data:"]');
     const texto = inT.value.trim();
     if (!texto) { inT.focus(); return; }
     const data = dataValida(inD.value) ? inD.value : estado.dia;
@@ -604,8 +606,8 @@ function blocoTarefas(p) {
     pend.length ? h('ul', { class: 'lista-tarefas' }, pend.map((t) => linhaTarefa(t, { prefixo: 'pd', mostrarData: true, semProjeto: true })))
       : h('p', { class: 'card-sub', text: feitas ? `Nenhuma tarefa pendente. ${feitas} já ${feitas === 1 ? 'foi concluída' : 'foram concluídas'}.` : 'Nenhuma tarefa ligada a este projeto.' }),
     h('form', { class: 'add-linha', onsubmit: add, 'aria-label': 'Adicionar tarefa ao projeto' },
-      h('input', { class: 'input', 'data-draft': 'pd-tarefa-texto', placeholder: 'Nova tarefa deste projeto…', 'aria-label': 'Nova tarefa deste projeto', maxlength: 300, autocomplete: 'off' }),
-      h('input', { class: 'input input-data', type: 'date', 'data-draft': 'pd-tarefa-data', value: estado.dia, min: estado.dia, 'aria-label': 'Data da tarefa' }),
+      h('input', { class: 'input', 'data-draft': `pd-tarefa-texto:${p.id}`, placeholder: 'Nova tarefa deste projeto…', 'aria-label': 'Nova tarefa deste projeto', maxlength: 300, autocomplete: 'off' }),
+      h('input', { class: 'input input-data', type: 'date', 'data-draft': `pd-tarefa-data:${p.id}`, value: estado.dia, min: estado.dia, 'aria-label': 'Data da tarefa' }),
       h('button', { type: 'submit', class: 'btn btn-sec', 'data-k': 'pd-tarefa-add' }, icone('mais', 15), 'Adicionar')));
 }
 

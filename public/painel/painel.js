@@ -1,5 +1,5 @@
 // Entrada do painel: navegação por hash, cabeçalho, banner de erro, tempo real (SSE) e atalhos.
-import { h, icone, saudacao, fmtExtenso, localDate, desfazerUltimo, trocarConteudo } from './ui.js';
+import { h, icone, saudacao, fmtExtenso, localDate, desfazerUltimo, trocarConteudo, ehDigitavel } from './ui.js';
 import { estado, recarregar, aoMudar } from './estado.js';
 import { diasEntre } from './ui.js';
 import * as inicio from './abas/inicio.js';
@@ -84,7 +84,7 @@ function contarBadges() {
   const pend = estado.hoje.tarefas.filter((t) => !t.feita).length;
   let atrasadas = 0;
   for (const p of estado.dados.projetos) {
-    if (p.status === 'arquivado' || p.status === 'concluido') continue;
+    if (p.status !== 'ativo' && p.status !== 'aguardando') continue;
     for (const pr of p.prazos) {
       const d = diasEntre(estado.dia, pr.data);
       if (!pr.feito && d !== null && d < 0) atrasadas++;
@@ -167,8 +167,18 @@ function conectar() {
 
 // ---------- menu no celular ----------
 
+const ehMobile = () => window.matchMedia('(max-width: 640px)').matches;
+
+/** No celular, a lateral fechada sai da ordem do Tab; aberta, o resto da página fica inerte (foco preso no menu). */
+function ajustarLateral() {
+  const aberta = $('lateral').classList.contains('aberta');
+  $('lateral').inert = ehMobile() && !aberta;
+  document.querySelector('.principal').inert = ehMobile() && aberta;
+}
+
 function abrirMenuMobile() {
   $('lateral').classList.add('aberta');
+  ajustarLateral();
   $('fundo-menu').hidden = false;
   $('menu-btn').setAttribute('aria-expanded', 'true');
   $('nav').querySelector('a')?.focus();
@@ -176,6 +186,7 @@ function abrirMenuMobile() {
 function fecharMenuMobile() {
   if (!$('lateral').classList.contains('aberta')) return;
   $('lateral').classList.remove('aberta');
+  ajustarLateral();
   $('fundo-menu').hidden = true;
   $('menu-btn').setAttribute('aria-expanded', 'false');
 }
@@ -188,6 +199,8 @@ function iniciar() {
   $('menu-btn').addEventListener('click', () => ($('lateral').classList.contains('aberta') ? fecharMenuMobile() : abrirMenuMobile()));
   $('fundo-menu').addEventListener('click', fecharMenuMobile);
   $('pular').addEventListener('click', (e) => { e.preventDefault(); $('conteudo').focus(); });
+  window.matchMedia('(max-width: 640px)').addEventListener('change', () => { if (!ehMobile()) fecharMenuMobile(); ajustarLateral(); });
+  ajustarLateral();
 
   for (const a of ABAS) a.mod.iniciar?.({ redesenhar: () => redesenharAba(a.id) });
 
@@ -196,8 +209,7 @@ function iniciar() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && $('lateral').classList.contains('aberta')) { fecharMenuMobile(); $('menu-btn').focus(); }
-    const alvo = e.target;
-    const digitando = alvo && (alvo.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(alvo.tagName));
+    const digitando = ehDigitavel(e.target);
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !digitando) {
       if (desfazerUltimo()) e.preventDefault();
     }

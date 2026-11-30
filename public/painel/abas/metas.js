@@ -7,6 +7,8 @@ import { abrirProjeto, editarMeta, excluirMeta, marcarMeta, novoProjeto } from '
 let redesenhar = () => {};
 let projetoSel = '';
 let concluidasAbertas = false;
+// Mesmo critério do Início, do wallpaper e do contador da barra lateral.
+const NO_PAINEL = ['ativo', 'aguardando'];
 
 export function iniciar(ctx) { redesenhar = ctx.redesenhar; }
 
@@ -20,7 +22,7 @@ const GRUPOS = [
 function todasAsMetas() {
   const out = [];
   for (const p of estado.dados.projetos) {
-    if (p.status === 'arquivado') continue;
+    if (!NO_PAINEL.includes(p.status)) continue;
     for (const pr of p.prazos) out.push({ p, pr, dias: diasEntre(estado.dia, pr.data) });
   }
   return out.sort((a, b) => String(a.pr.data).localeCompare(String(b.pr.data)));
@@ -29,7 +31,7 @@ function todasAsMetas() {
 function linhaMeta({ p, pr, dias }) {
   const idCk = `mt-${p.id}-${pr.id}`;
   return h('li', { class: `meta meta-larga ${pr.feito ? 'feita' : ''}` },
-    h('span', { class: 'ck-area' }, h('input', {
+    h('label', { class: 'ck-area' }, h('input', {
       type: 'checkbox', class: 'ck', id: idCk, 'data-k': idCk, checked: pr.feito,
       onchange: (e) => marcarMeta(p, pr, e.target.checked),
     })),
@@ -52,7 +54,7 @@ async function adicionar(e) {
   const erro = form.querySelector('.campo-erro');
   erro.textContent = '';
   const texto = inT.value.trim();
-  const projs = projetosSelecionaveis();
+  const projs = projetosSelecionaveis(NO_PAINEL);
   const pid = projetoSel && projetoPorId(projetoSel) ? projetoSel : projs[0]?.id;
   if (!texto) { erro.textContent = 'Escreva a meta. Ex.: “API no ar”.'; inT.focus(); return; }
   if (!dataValida(inD.value)) { erro.textContent = 'Escolha a data da meta.'; inD.focus(); return; }
@@ -69,12 +71,12 @@ async function adicionar(e) {
 }
 
 function formAdicionar() {
-  const projs = projetosSelecionaveis();
+  const projs = projetosSelecionaveis(NO_PAINEL);
   if (!projs.length) {
     return h('div', { class: 'card' }, vazio({
       icone: 'projetos',
-      titulo: 'Metas pertencem a projetos.',
-      texto: 'Crie um projeto primeiro e depois defina as datas importantes dele aqui.',
+      titulo: 'Metas pertencem a projetos ativos.',
+      texto: 'Crie um projeto (ou comece uma ideia) e depois defina as datas importantes dele aqui.',
       botao: { rotulo: 'Novo projeto', acao: () => novoProjeto() },
     }));
   }
@@ -86,7 +88,7 @@ function formAdicionar() {
       h('button', { type: 'submit', class: 'btn btn-pri', 'data-k': 'mt-add' }, 'Adicionar')),
     h('div', { class: 'quick-opcoes' },
       h('label', { class: 'rot-inline' }, 'Até', h('input', { type: 'date', class: 'input input-sm', 'data-draft': 'mt-data', 'aria-label': 'Data da meta', min: estado.dia })),
-      h('label', { class: 'rot-inline' }, 'Projeto', seletorProjeto({ valor: projetoSel, obrigatorio: true, onchange: (e) => { projetoSel = e.target.value; }, k: 'mt-proj' })),
+      h('label', { class: 'rot-inline' }, 'Projeto', seletorProjeto({ valor: projetoSel, obrigatorio: true, status: NO_PAINEL, onchange: (e) => { projetoSel = e.target.value; }, k: 'mt-proj' })),
       dica('Uma meta é uma data importante de um projeto. Marque quando cumprir.'),
       h('p', { class: 'campo-erro', role: 'alert' })));
 }
@@ -129,7 +131,7 @@ export function render() {
   return h('div', { class: 'view' },
     cabecalho('Metas', sub),
     formAdicionar(),
-    grupos.length ? grupos : (projetosSelecionaveis().length ? h('div', { class: 'card' }, vazio({
+    grupos.length ? grupos : (projetosSelecionaveis(NO_PAINEL).length ? h('div', { class: 'card' }, vazio({
       icone: 'metas',
       titulo: 'Nenhuma meta pendente.',
       texto: 'Que tal definir a próxima? Uma data ajuda a transformar um plano em ação.',

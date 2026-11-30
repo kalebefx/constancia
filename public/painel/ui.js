@@ -118,6 +118,12 @@ export function barra(pct, rotuloAria) {
     h('i', { style: `width:${v}%` }));
 }
 
+let redesenhando = 0;
+/** true enquanto um redesenho está trocando o DOM (blur nesse momento não é ação do usuário). */
+export const emRedesenho = () => redesenhando > 0;
+/** Blur que veio do usuário (não de um redesenho nem de um campo já removido). */
+export const blurDoUsuario = (el) => el.isConnected && !emRedesenho();
+
 /** Troca o conteúdo do contêiner preservando foco, seleção, rascunhos e rolagens internas. */
 export function trocarConteudo(container, construir) {
   const ativo = document.activeElement;
@@ -132,7 +138,11 @@ export function trocarConteudo(container, construir) {
   const rolagens = new Map();
   container.querySelectorAll('[data-scroll]').forEach((el) => rolagens.set(el.dataset.scroll, el.scrollTop));
 
-  container.replaceChildren(construir());
+  const novo = construir();
+  // O Chromium dispara 'blur' (com o elemento ainda conectado) ao remover o campo focado:
+  // durante a troca, os handlers de blur consultam emRedesenho() e ignoram o evento.
+  redesenhando++;
+  try { container.replaceChildren(novo); } finally { redesenhando--; }
 
   rascunhos.forEach((v, k) => {
     const el = container.querySelector(`[data-draft="${CSS.escape(k)}"]`);
@@ -151,6 +161,13 @@ export function trocarConteudo(container, construir) {
       if (sel && ehCampoDeTexto(el)) { try { el.setSelectionRange(sel[0], sel[1]); } catch { /* tipo sem seleção */ } }
     }
   }
+}
+
+/** Campo onde o Ctrl+Z pertence ao próprio campo (texto digitável). */
+export function ehDigitavel(el) {
+  if (!el) return false;
+  if (el.isContentEditable || el.tagName === 'TEXTAREA') return true;
+  return el.tagName === 'INPUT' && !['checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image'].includes(el.type);
 }
 
 function ehCampoDeTexto(el) {
@@ -178,7 +195,9 @@ export const somarDias = (s, n) => {
   const d = new Date(utc(s) + n * 864e5);
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 };
-export const dataValida = (s) => typeof s === 'string' && RE_DATA.test(s) && !Number.isNaN(utc(s)) && somarDias(s, 0) === s;
+// Só datas plausíveis (1900–2999): o campo de data do Chromium gera 0002-12-15 enquanto o ano é digitado.
+export const dataValida = (s) => typeof s === 'string' && RE_DATA.test(s) && !Number.isNaN(utc(s)) && somarDias(s, 0) === s
+  && Number(s.slice(0, 4)) >= 1900 && Number(s.slice(0, 4)) <= 2999;
 export const diasEntre = (a, b) => (dataValida(a) && dataValida(b) ? Math.round((utc(b) - utc(a)) / 864e5) : null);
 export const diaSemana = (s) => new Date(utc(s)).getUTCDay();
 
@@ -246,11 +265,53 @@ export function abrirDialogo(dlg) {
     fecharMenu();
   };
   dlg.addEventListener('close', aoFechar, { once: true });
-  // clique no fundo escuro fecha
+  // clique no fundo escuro fecha (ouvintes registrados uma vez só, mesmo se o diálogo for reaberto)
+  if (dlg.dataset.pronto) return;
+  dlg.dataset.pronto = '1';
   dlg.addEventListener('mousedown', (e) => { if (e.target === dlg) dlg.dataset.fundo = '1'; });
   dlg.addEventListener('click', (e) => {
     if (e.target === dlg && dlg.dataset.fundo === '1') dlg.close('cancelar');
     delete dlg.dataset.fundo;
+  });
+}
+
+// ---------- adiamento (debounce) por chave ----------
+
+const agendados = new Map();
+/** Roda `fn` depois de `ms` sem novas chamadas com a mesma chave (setas do teclado em select/slider). */
+export function agendar(chave, fn, ms = 500) {
+  clearTimeout(agendados.get(chave));
+  agendados.set(chave, setTimeout(() => { agendados.delete(chave); fn(); }, ms));
+}
+
+/**
+ * Campo de data que só salva quando a data está completa e confirmada:
+ * ao sair do campo, ao apertar Enter ou ao escolher no calendário (mouse).
+ * Digitar segmento a segmento NÃO salva a cada segmento.
+ */
+export function campoData({ valor = '', aoConfirmar, ...attrs }) {
+  const inicial = dataValida(valor) ? valor : '';
+  let enviado = inicial;
+  let ultimaTecla = 0;
+  const confirmar = (el, deBlur) => {
+    if (!blurDoUsuario(el)) return; // removido por um redesenho: não foi ação do usuário
+    const v = el.value;
+    if (v && !dataValida(v)) {
+      if (deBlur) { el.value = enviado; toast('Data inválida. Use dia/mês/ano com 4 dígitos.', { erro: true }); }
+      return;
+    }
+    if (v === enviado) return;
+    enviado = v;
+    aoConfirmar(v);
+  };
+  return h('input', {
+    type: 'date', value: inicial, ...attrs,
+    onkeydown: (e) => {
+      ultimaTecla = Date.now();
+      if (e.key === 'Enter') { e.preventDefault(); confirmar(e.target, true); }
+    },
+    onchange: (e) => { if (Date.now() - ultimaTecla > 400) confirmar(e.target, false); },
+    onblur: (e) => confirmar(e.target, true),
   });
 }
 

@@ -208,7 +208,7 @@ svg.ic { flex: none; display: block; }
 .link-seta:hover { text-decoration: underline; text-underline-offset: 3px; }
 .link-seta .ic { transition: transform var(--t); }
 .link-seta:hover .ic { transform: translateX(2px); }
-.link-btn { background: none; border: 0; padding: 4px 2px; color: var(--ac-forte); font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(74, 222, 128, .4); }
+.link-btn { min-height: 36px; background: none; border: 0; padding: 6px 4px; color: var(--ac-forte); font-size: 13.5px; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(74, 222, 128, .4); }
 .link-btn:hover { text-decoration-color: currentColor; }
 
 /* ---------- botões ---------- */
@@ -280,7 +280,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.75); cur
 .rot-inline { display: inline-flex; align-items: center; gap: 8px; color: var(--tx-3); font-size: 14px; }
 
 /* checkbox redondinho-quadrado */
-.ck-area { display: grid; place-items: center; width: 36px; height: 36px; flex: none; margin: -4px 0; }
+.ck-area { display: grid; place-items: center; width: 36px; height: 36px; flex: none; margin: -4px 0; cursor: pointer; border-radius: 9px; }
 .ck {
   appearance: none; margin: 0; width: 21px; height: 21px; border-radius: 7px;
   border: 1.8px solid #64748B; background: transparent; display: grid; place-content: center; cursor: pointer;
@@ -298,7 +298,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.75); cur
 /* segmentado */
 .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 11px; background: rgba(2, 6, 23, .35); border: 1px solid var(--borda); }
 .seg-btn, .seg-radio label span {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 5px 12px;
+  display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 6px 12px;
   border-radius: 8px; border: 0; background: transparent; color: var(--tx-3); font-size: 14px; white-space: nowrap;
   transition: background var(--t), color var(--t);
 }
@@ -311,10 +311,12 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.75); cur
 /* dica "?" */
 .dica { position: relative; display: inline-flex; vertical-align: middle; }
 .dica-btn {
+  position: relative;
   width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--borda-3); background: transparent;
   color: var(--tx-3); font: 600 12.5px/1 var(--fonte); display: grid; place-items: center; padding: 0;
 }
 .dica-btn:hover, .dica-btn:focus-visible { color: var(--tx); border-color: var(--tx-3); }
+.dica-btn::before { content: ''; position: absolute; inset: -8px; border-radius: 50%; } /* área de toque de 38px */
 .dica-tip {
   position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translate(-50%, 4px);
   width: max-content; max-width: 260px; padding: 9px 12px; border-radius: 9px;
@@ -337,7 +339,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.75); cur
 .chip-aviso { color: #FCD34D; background: var(--warn-suave); border-color: rgba(251, 191, 36, .22); }
 .chip-alta { color: #FDBA74; background: rgba(251, 146, 60, .12); }
 .chip-proj { color: var(--tx-2); }
-.chip-link { border: 1px solid transparent; cursor: pointer; transition: border-color var(--t), background var(--t); }
+.chip-link { min-height: 30px; border: 1px solid transparent; cursor: pointer; transition: border-color var(--t), background var(--t); }
 .chip-link:hover { border-color: var(--borda-2); background: rgba(148, 163, 184, .14); }
 .ponto { display: inline-block; flex: none; width: var(--tam, 9px); height: var(--tam, 9px); border-radius: 50%; background: var(--cor); box-shadow: 0 0 0 3px color-mix(in srgb, var(--cor) 18%, transparent); }
 
@@ -367,7 +369,7 @@ input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.75); cur
 .toast-msg { flex: 1; }
 .toast-acao { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 5px 11px; border-radius: 8px; border: 1px solid rgba(74, 222, 128, .35); background: var(--ac-suave); color: var(--ac-forte); font-weight: 600; font-size: 14px; }
 .toast-acao:hover { background: rgba(34, 197, 94, .24); }
-.toast-x { width: 32px; height: 32px; }
+.toast-x { width: 36px; height: 36px; }
 
 /* ---------- modais e gaveta ---------- */
 
@@ -415,7 +417,7 @@ dialog::backdrop { background: rgba(2, 6, 23, .66); backdrop-filter: blur(3px); 
 
 .cores { display: flex; gap: 8px; flex-wrap: wrap; }
 .cor-btn, .cor-bola {
-  width: 32px; height: 32px; border-radius: 50%; border: 2px solid transparent; background: var(--c); color: #0B1222;
+  width: 36px; height: 36px; border-radius: 50%; border: 2px solid transparent; background: var(--c); color: #0B1222;
   display: grid; place-items: center; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .2); transition: transform var(--t), box-shadow var(--t);
 }
 .cor-btn:hover, .cor-op:hover .cor-bola { transform: scale(1.08); }
@@ -452,7 +454,7 @@ dialog::backdrop { background: rgba(2, 6, 23, .66); backdrop-filter: blur(3px); 
 }
 .etapa:hover, .meta:hover { background: rgba(148, 163, 184, .06); }
 .etapa-corpo { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.etapa-tx { background: none; border: 0; padding: 4px 6px; margin-left: -6px; border-radius: 6px; text-align: left; color: var(--tx); font-size: 14.5px; cursor: text; }
+.etapa-tx { min-height: 36px; background: none; border: 0; padding: 4px 6px; margin-left: -6px; border-radius: 6px; text-align: left; color: var(--tx); font-size: 14.5px; cursor: text; }
 .etapa-tx:hover { background: rgba(148, 163, 184, .08); }
 .etapa.feita .etapa-tx { color: var(--tx-3); text-decoration: line-through; text-decoration-color: rgba(148, 163, 184, .6); }
 .etapa-input { flex: 1; }
