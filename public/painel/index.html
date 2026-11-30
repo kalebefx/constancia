@@ -1,1 +1,51 @@
-<!doctype html><meta charset="utf-8"><title>Painel</title><p>painel (em construção)</p>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Painel · usuário</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%2322C55E' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="painel.css">
+  <script type="module" src="painel.js"></script>
+</head>
+<body>
+  <a class="pular" href="#conteudo" id="pular">Pular para o conteúdo</a>
+  <div class="app">
+    <aside class="lateral" id="lateral" aria-label="Navegação principal">
+      <div class="marca">
+        <span class="marca-logo" aria-hidden="true"></span>
+        <span class="marca-nome">~/painel</span>
+      </div>
+      <nav aria-label="Seções do painel">
+        <ul class="nav" id="nav"></ul>
+      </nav>
+      <div class="lateral-rodape">
+        <a class="nav-item nav-externo" href="/wallpaper/" target="_blank" rel="noopener" id="link-wallpaper">
+          <span class="nav-ic" id="ic-wallpaper"></span><span class="nav-rot">Abrir wallpaper</span>
+        </a>
+        <p class="lateral-dica">Tudo aqui é salvo na hora. O Claude vê as mesmas informações.</p>
+      </div>
+    </aside>
+    <div class="fundo-menu" id="fundo-menu" hidden></div>
+    <div class="principal">
+      <header class="topo">
+        <button type="button" class="btn-icone menu-btn" id="menu-btn" aria-label="Abrir menu" aria-expanded="false" aria-controls="lateral"></button>
+        <div class="topo-texto">
+          <h1 class="saudacao" id="saudacao">Olá, usuário</h1>
+          <p class="topo-data" id="data-hoje"></p>
+        </div>
+        <div class="sync" id="sync" role="status" data-estado="conectando">
+          <span class="sync-ponto" aria-hidden="true"></span><span class="sync-txt">conectando…</span>
+        </div>
+      </header>
+      <div id="banner" class="banner" hidden></div>
+      <main id="conteudo" class="conteudo" tabindex="-1">
+        <div class="carregando" role="status"><span class="spinner" aria-hidden="true"></span>Carregando seu painel…</div>
+      </main>
+    </div>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <noscript><p class="noscript">O painel precisa de JavaScript ligado para funcionar.</p></noscript>
+</body>
+</html>

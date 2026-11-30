@@ -1,0 +1,247 @@
+// Estado compartilhado, acesso à API, normalização defensiva dos dados e ações com "desfazer".
+import { toast, localDate, diasEntre, dataValida } from './ui.js';
+
+// ---------- domínio ----------
+
+export const CORES = {
+  verde: { hex: '#22C55E', nome: 'Verde' },
+  azul: { hex: '#60A5FA', nome: 'Azul' },
+  roxo: { hex: '#A78BFA', nome: 'Roxo' },
+  laranja: { hex: '#FB923C', nome: 'Laranja' },
+  rosa: { hex: '#F472B6', nome: 'Rosa' },
+  ciano: { hex: '#22D3EE', nome: 'Ciano' },
+};
+export const STATUS = {
+  ativo: 'Ativo',
+  aguardando: 'Aguardando',
+  ideia: 'Ideia',
+  concluido: 'Concluído',
+  arquivado: 'Arquivado',
+};
+export const TIPOS = {
+  etapas: { nome: 'Etapas', explica: 'Uma lista de passos. O progresso sobe conforme você marca cada um.' },
+  contagem: { nome: 'Contagem', explica: 'X de Y, tipo “4 de 17 sprints” ou “3 de 10 temas”.' },
+  manual: { nome: 'Porcentagem', explica: 'Você mesmo diz quanto está pronto, de 0 a 100%.' },
+  periodo: { nome: 'Período', explica: 'Anda sozinho do início ao fim, por datas. Bom para semestre ou curso.' },
+};
+
+export const corDe = (p) => (CORES[p?.cor] || CORES.verde).hex;
+
+const lista = (v) => (Array.isArray(v) ? v : []);
+const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+const str = (v, padrao = '') => (typeof v === 'string' ? v : v === undefined || v === null ? padrao : String(v));
+
+/** Deixa os dados num formato previsível: campos opcionais ausentes ganham valores padrão. */
+export function normalizar(d) {
+  const o = obj(d) || {};
+  const projetos = lista(o.projetos).filter((p) => obj(p) && p.id).map((p) => ({
+    ...p,
+    id: str(p.id),
+    nome: str(p.nome, str(p.id)) || str(p.id),
+    nota: str(p.nota),
+    status: STATUS[p.status] ? p.status : 'ativo',
+    cor: CORES[p.cor] ? p.cor : 'verde',
+    mostrarNoWallpaper: p.mostrarNoWallpaper !== false,
+    progresso: obj(p.progresso) && TIPOS[p.progresso.tipo] ? p.progresso : { tipo: 'manual' },
+    etapas: lista(p.etapas).filter((e) => obj(e) && e.id).map((e) => ({ ...e, texto: str(e.texto), feita: !!e.feita })),
+    prazos: lista(p.prazos).filter((x) => obj(x) && x.id).map((x) => ({ ...x, texto: str(x.texto), feito: x.feito === true })),
+  }));
+  const tarefas = lista(o.tarefas).filter((t) => obj(t) && t.id).map((t) => ({
+    ...t,
+    texto: str(t.texto),
+    feita: !!t.feita,
+    prioridade: t.prioridade === 'alta' ? 'alta' : 'normal',
+    adiamentos: Number.isInteger(t.adiamentos) && t.adiamentos > 0 ? t.adiamentos : 0,
+  }));
+  const recorrentes = lista(o.recorrentes).filter((r) => obj(r) && r.id).map((r) => ({
+    ...r,
+    texto: str(r.texto),
+    dias: lista(r.dias).filter((n) => Number.isInteger(n) && n >= 0 && n <= 6),
+  }));
+  const ap = obj(o.aparencia) || {};
+  return {
+    ...o,
+    projetos,
+    tarefas,
+    recorrentes,
+    recorrentesFeitas: obj(o.recorrentesFeitas) || {},
+    aparencia: {
+      ...ap,
+      foto: typeof ap.foto === 'string' && ap.foto ? ap.foto : null,
+      escurecer: typeof ap.escurecer === 'number' && ap.escurecer >= 0 && ap.escurecer <= 1 ? ap.escurecer : 0.45,
+    },
+  };
+}
+
+export function progressoDe(p, hoje) {
+  const g = p.progresso || {};
+  let pct = null;
+  let rotulo = '';
+  if (g.tipo === 'etapas') {
+    const et = p.etapas || [];
+    if (et.length) {
+      const f = et.filter((e) => e.feita).length;
+      pct = Math.round((f / et.length) * 100);
+      rotulo = `${f}/${et.length} etapas`;
+    } else rotulo = 'nenhuma etapa ainda';
+  } else if (g.tipo === 'contagem') {
+    if (Number(g.total) > 0) {
+      const f = Number(g.feitos) || 0;
+      pct = Math.round(Math.min(1, f / g.total) * 100);
+      rotulo = `${f}/${g.total} ${str(g.unidade)}`.trim();
+    } else rotulo = 'defina o total';
+  } else if (g.tipo === 'manual') {
+    if (typeof g.manual === 'number') {
+      pct = Math.round(g.manual);
+      rotulo = `${pct}%`;
+    } else rotulo = 'sem porcentagem';
+  } else if (g.tipo === 'periodo') {
+    const total = diasEntre(g.inicio, g.fim);
+    if (total > 0) {
+      const bruto = (diasEntre(g.inicio, hoje) / total) * 100;
+      pct = Math.round(Math.min(100, Math.max(0, bruto)));
+      rotulo = `${pct}% do período`;
+    } else rotulo = 'defina início e fim';
+  }
+  return { pct, rotulo };
+}
+
+/** Próxima meta (prazo não concluído) ou, na falta, próxima etapa com prazo. */
+export function proximaMetaDe(p, hoje) {
+  const metas = p.prazos.filter((x) => !x.feito && dataValida(x.data)).sort((a, b) => (a.data < b.data ? -1 : 1));
+  if (metas.length) return { texto: metas[0].texto, data: metas[0].data, dias: diasEntre(hoje, metas[0].data), tipo: 'meta' };
+  const et = p.etapas.filter((e) => !e.feita && dataValida(e.prazo)).sort((a, b) => (a.prazo < b.prazo ? -1 : 1));
+  if (et.length) return { texto: et[0].texto, data: et[0].prazo, dias: diasEntre(hoje, et[0].prazo), tipo: 'etapa' };
+  return null;
+}
+
+export const projetoPorId = (id) => estado.dados.projetos.find((p) => p.id === id) || null;
+
+const ORDEM_STATUS = ['ativo', 'aguardando', 'ideia', 'concluido', 'arquivado'];
+/** Projetos que fazem sentido num seletor de "projeto" (sem arquivados nem concluídos). */
+export function projetosSelecionaveis() {
+  return estado.dados.projetos
+    .filter((p) => ['ativo', 'aguardando', 'ideia'].includes(p.status))
+    .sort((a, b) => ORDEM_STATUS.indexOf(a.status) - ORDEM_STATUS.indexOf(b.status) || a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+// ---------- estado ----------
+
+export const estado = {
+  dados: normalizar({}),
+  erro: null,
+  hoje: { dia: localDate(), tarefas: [], proximos: [] },
+  inicio: null,
+  dia: localDate(),
+  carregado: false,
+  semConexao: false,
+};
+
+const ouvintes = new Set();
+export const aoMudar = (fn) => ouvintes.add(fn);
+export function notificar() {
+  for (const fn of [...ouvintes]) {
+    try { fn(); } catch (e) { console.error('[painel] erro ao redesenhar:', e); }
+  }
+}
+
+// ---------- API ----------
+
+async function pedir(url, opcoes = {}) {
+  const r = await fetch(url, { cache: 'no-store', ...opcoes });
+  const tipo = r.headers.get('content-type') || '';
+  const corpo = tipo.includes('application/json') ? await r.json().catch(() => null) : await r.text();
+  if (!r.ok) throw new Error((corpo && corpo.erro) || `erro ${r.status}`);
+  return corpo;
+}
+
+export const api = {
+  get: (url) => pedir(url),
+  op: (nome, args) => pedir(`/api/op/${encodeURIComponent(nome)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(args || {}),
+  }),
+  docs: () => pedir('/api/docs'),
+  lerDoc: (caminho) => pedir(`/api/doc?caminho=${encodeURIComponent(caminho)}`),
+  salvarDoc: (caminho, texto) => pedir(`/api/doc?caminho=${encodeURIComponent(caminho)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    body: texto,
+  }),
+  foto: (arquivo) => pedir('/api/foto', { method: 'POST', headers: { 'Content-Type': arquivo.type }, body: arquivo }),
+};
+
+let emVoo = null;
+let deNovo = false;
+
+/** Busca dados, o dia e o resumo do início. Chamadas simultâneas são agrupadas. */
+export function recarregar() {
+  if (emVoo) { deNovo = true; return emVoo; }
+  emVoo = (async () => {
+    do {
+      deNovo = false;
+      const dia = localDate();
+      try {
+        const [d, hj, ini] = await Promise.all([
+          api.get('/api/dados'),
+          api.get(`/api/hoje?dia=${dia}`),
+          api.get('/api/inicio'),
+        ]);
+        estado.dados = normalizar(d && d.dados);
+        estado.erro = (d && d.erro) || null;
+        estado.hoje = {
+          dia: hj?.dia || dia,
+          tarefas: lista(hj?.tarefas).filter((t) => obj(t) && t.id),
+          proximos: lista(hj?.proximos).filter((t) => obj(t) && t.id),
+        };
+        estado.inicio = obj(ini);
+        estado.dia = dia;
+        estado.carregado = true;
+        estado.semConexao = false;
+      } catch (e) {
+        console.warn('[painel] falha ao carregar:', e.message);
+        estado.semConexao = true;
+      }
+    } while (deNovo);
+  })().finally(() => { emVoo = null; notificar(); });
+  return emVoo;
+}
+
+async function aplicarLista(passos) {
+  for (const [nome, args] of passos) await api.op(nome, args);
+}
+
+/**
+ * Executa uma operação, recarrega e mostra um toast.
+ * `desfazer`: lista de [op, args] que revertem a mudança (vira o botão "Desfazer").
+ * Retorna true se deu certo.
+ */
+export async function executar(nome, args, { msg, desfazer } = {}) {
+  return executarLote([[nome, args]], { msg, desfazer });
+}
+
+export async function executarLote(passos, { msg, desfazer } = {}) {
+  try {
+    await aplicarLista(passos);
+  } catch (e) {
+    toast(`Não deu certo: ${e.message}`, { erro: true });
+    await recarregar();
+    return false;
+  }
+  await recarregar();
+  if (msg) {
+    toast(msg, {
+      desfazer: desfazer && desfazer.length ? async () => {
+        try {
+          await aplicarLista(desfazer);
+          toast('Pronto, desfeito.');
+        } catch (e) {
+          toast(`Não consegui desfazer: ${e.message}`, { erro: true });
+        }
+        await recarregar();
+      } : null,
+    });
+  }
+  return true;
+}
