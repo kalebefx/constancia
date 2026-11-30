@@ -229,3 +229,20 @@ test('apagar e recriar rápido (rename atômico) não gera erro', async () => {
     assert.equal(s.erro(), null);
   } finally { s.fechar(); }
 });
+
+test('edição externa adotada em aplicar é emitida mesmo se a op falhar, e limpa o erro', async () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir);
+  try {
+    escrever(dir, '{ quebrado');
+    assert.ok(await ate(() => s.erro() !== null));
+    let ultimo = null;
+    s.onChange((d) => { ultimo = d; });
+    escrever(dir, { ...base, tarefas: [{ id: 'ext', texto: 'consertada', data: '2026-11-29', feita: false }] });
+    assert.throws(() => s.aplicar('adicionarTarefa', { texto: '', data: '2026-11-29' }), OpError);
+    assert.equal(s.erro(), null);
+    assert.equal(ultimo?.tarefas[0].texto, 'consertada');
+    assert.equal(s.get().tarefas[0].texto, 'consertada');
+  } finally { s.fechar(); }
+});

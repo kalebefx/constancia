@@ -357,3 +357,10 @@ test('resumoInicio: sequenciaDias', () => {
   assert.equal(resumoInicio(mk([{ id: 'n', texto: 'x', data: '2026-11-28', feita: false }, f('2026-11-30')]), HOJE).sequenciaDias, 0);
   assert.equal(resumoInicio(mk([], { '2026-11-29': [] }), HOJE).sequenciaDias, 0);
 });
+
+test('projeto sem status conta como ativo (wallpaper e resumo)', () => {
+  const d = base();
+  delete d.projetos[0].status;
+  assert.ok(visaoWallpaper(d, HOJE).projetos.some((p) => p.nome === 'Alfa'));
+  assert.equal(resumoInicio(d, HOJE).projetosAtivos, 3);
+});

@@ -138,14 +138,18 @@ export function createStore(dataDir) {
     aplicar(opName, args = {}) {
       const op = Object.hasOwn(OPS, opName) ? OPS[opName] : null;
       if (typeof op !== 'function') throw new OpError(`operação desconhecida: ${opName}`);
+      let adotou = false;
       // Edição externa dentro da janela de debounce: adota antes de aplicar para não sobrescrevê-la.
       try {
         const raw = fs.readFileSync(arquivo, 'utf8');
         if (raw !== ultimoRaw) {
           dados = parsear(raw);
           ultimoRaw = raw;
+          erro = null;
+          adotou = true;
         }
       } catch { /* ausente ou inválido: segue com os últimos dados válidos */ }
+      if (adotou) emitir(); // clientes precisam saber da edição externa mesmo se a op falhar
       const { data: novo, resumo } = op(dados, args);
       const texto = JSON.stringify(novo, null, 2) + '\n';
       fs.mkdirSync(dataDir, { recursive: true });

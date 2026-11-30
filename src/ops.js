@@ -174,7 +174,7 @@ function nivelDoPrazo(dias) {
 }
 
 export function visaoWallpaper(d, hoje) {
-  const ativos = (d.projetos || []).filter((p) => NO_PAINEL.includes(p.status));
+  const ativos = (d.projetos || []).filter((p) => NO_PAINEL.includes((p.status ?? 'ativo')));
   const projetos = [];
   for (const p of ativos) {
     if (p.mostrarNoWallpaper === false) continue;
@@ -217,7 +217,7 @@ export function resumoInicio(d, hoje) {
 
   const metas = [];
   for (const p of projetos) {
-    if (!NO_PAINEL.includes(p.status)) continue;
+    if (!NO_PAINEL.includes((p.status ?? 'ativo'))) continue;
     for (const pr of p.prazos || []) {
       if (pr.feito === true) continue;
       metas.push({ id: pr.id, texto: pr.texto, data: pr.data, dias: daysBetween(hoje, pr.data), projetoId: p.id, projetoNome: p.nome });
@@ -233,7 +233,7 @@ export function resumoInicio(d, hoje) {
     tarefasHoje: { feitas: dia.filter((t) => t.feita).length, total: dia.length },
     sequenciaDias,
     proximasMetas: metas.slice(0, 5),
-    projetosAtivos: projetos.filter((p) => p.status === 'ativo').length,
+    projetosAtivos: projetos.filter((p) => (p.status ?? 'ativo') === 'ativo').length,
     adiadasMuito,
   };
 }
