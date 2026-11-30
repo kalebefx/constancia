@@ -24,3 +24,12 @@ export function addDays(date, n) {
 export function weekday(date) {
   return new Date(paraUtcMs(date)).getUTCDay();
 }
+
+// Timestamp ISO local com offset, ex.: 2026-11-29T15:42:10-03:00.
+export function localIsoTimestamp(d = new Date()) {
+  const off = -d.getTimezoneOffset();
+  const sinal = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  const hora = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  return `${localDate(d)}T${hora}${sinal}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}

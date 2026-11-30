@@ -18,3 +18,8 @@ test('addDays atravessa mês e ano', () => {
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
   assert.equal(addDays('2026-03-01', -1), '2026-02-28');
 });
+
+test('localIsoTimestamp traz offset local', async () => {
+  const { localIsoTimestamp } = await import('../src/dates.js');
+  assert.equal(localIsoTimestamp(new Date('2026-11-29T18:42:10Z')), '2026-11-29T15:42:10-03:00');
+});
