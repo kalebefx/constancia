@@ -6,10 +6,11 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { localDate, addDays, localIsoTimestamp } from './dates.js';
-import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio, normalizarAparencia, fotoAtual, nomeDeFotoValido, MAX_FOTOS } from './ops.js';
+import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio, normalizarAparencia, nomeDeFotoValido, MAX_FOTOS } from './ops.js';
 import { createStore } from './store.js';
 import { createGithub } from './github.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
+import { renomearComRetentativa } from './arquivos.js';
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
@@ -32,6 +33,8 @@ const TIPOS = {
   '.woff2': 'font/woff2',
 };
 const EXT_FOTO = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+// Operações que mexem em arquivos de foto: só pelas rotas próprias (POST/DELETE /api/foto).
+const OPS_SO_POR_ROTA = new Set(['adicionarFoto', 'removerFoto']);
 
 class HttpErro extends Error {
   constructor(status, mensagem) {
@@ -100,25 +103,33 @@ function servirEstatico(res, pathname) {
   servirArquivo(res, abs);
 }
 
-export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
-  const arquivoLog = path.join(dataDir, 'painel-dev.log');
-  const log = (msg) => {
-    try { fs.appendFileSync(arquivoLog, `${localIsoTimestamp()} ${msg}\n`); } catch { /* log nunca derruba */ }
-  };
+/** Linha no painel-dev.log da pasta de dados (o processo oculto não tem console). */
+export function registrarNoLog(dataDir, msg) {
+  try { fs.appendFileSync(path.join(dataDir, 'painel-dev.log'), `${localIsoTimestamp()} ${msg}\n`); } catch { /* log nunca derruba */ }
+}
 
-  const store = createStore(dataDir);
-  // Órfãs (arquivo que sobrou de um DELETE que falhou ou de uma queda): apaga no início, sem derrubar nada.
+export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetchFn } = {}) {
+  const log = (msg) => registrarNoLog(dataDir, msg);
+
+  const store = createStore(dataDir, { log });
+  // Limpeza no início, sem derrubar nada: fotos órfãs (sobra de um DELETE que falhou ou de uma queda)
+  // e *.tmp velhos de gravações interrompidas.
   // Só roda se dados.json carregou bem (sem erro/ausente): senão a galeria parece vazia e apagaria tudo.
   try {
     if (store.erro()) throw new Error(`dados não carregados (${store.erro()})`);
     const pasta = path.join(dataDir, 'wallpaper');
     const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
+    const apagar = (dir, n, oque) => {
+      try { fs.rmSync(path.join(dir, n), { force: true }); } catch (e) { log(`aviso: ${oque} ${n} não apagado (${e.code || e.message})`); }
+    };
     for (const n of fs.existsSync(pasta) ? fs.readdirSync(pasta) : []) {
-      if (/^fundo-.+\.(jpg|png|webp)$/.test(n) && !na.has(n)) {
-        try { fs.rmSync(path.join(pasta, n), { force: true }); } catch (e) { log(`aviso: órfã ${n} não apagada (${e.code || e.message})`); }
-      }
+      if (/^fundo-.+\.(jpg|png|webp)$/.test(n) && !na.has(n)) apagar(pasta, n, 'arquivo órfão');
+      else if (n.endsWith('.tmp')) apagar(pasta, n, 'temporário');
     }
-  } catch (e) { log(`aviso: limpeza de órfãs falhou (${e.message})`); }
+    for (const e of fs.readdirSync(dataDir, { withFileTypes: true })) {
+      if (e.isFile() && e.name.endsWith('.tmp')) apagar(dataDir, e.name, 'temporário');
+    }
+  } catch (e) { log(`aviso: limpeza inicial não feita (${e.message})`); }
   const github = createGithub({
     user: githubUser,
     cacheFile: path.join(dataDir, 'github-cache.json'),
@@ -160,6 +171,8 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     if (!ext) throw new HttpErro(415, 'Envie uma imagem JPEG, PNG ou WebP.');
     const buf = await lerCorpo(req, LIMITE_FOTO);
     if (buf.length === 0) throw new HttpErro(400, 'Imagem vazia.');
+    // Pasta de dados errada/ausente: não cria nada (o store recusa pelo mesmo motivo).
+    if (!fs.existsSync(dataDir)) throw new HttpErro(400, `Pasta de dados não encontrada (${dataDir}): confira o config.json ou rode npm run seed.`);
     if (normalizarAparencia(store.get().aparencia).fotos.length >= MAX_FOTOS) {
       throw new HttpErro(409, `A galeria já tem o máximo de ${MAX_FOTOS} fotos. Remova alguma antes de adicionar outra.`);
     }
@@ -168,7 +181,7 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     const nome = `fundo-${randomBytes(4).toString('hex')}.${ext}`;
     const destino = path.join(pasta, nome);
     fs.writeFileSync(`${destino}.tmp`, buf);
-    fs.renameSync(`${destino}.tmp`, destino);
+    renomearComRetentativa(`${destino}.tmp`, destino);
     let dados;
     try {
       dados = store.aplicar('adicionarFoto', { nome });
@@ -214,6 +227,7 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
       return servirEstatico(res, pathname);
     }
     if (metodo === 'GET' && pathname === '/api/saude') return enviarJson(res, 200, { ok: true, versao: VERSAO });
+    if (metodo === 'GET' && pathname === '/api/config') return enviarJson(res, 200, { nome });
     if (metodo === 'GET' && pathname === '/api/dados') {
       return enviarJson(res, 200, { dados: store.get(), erro: store.erro() });
     }
@@ -236,10 +250,11 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
       });
     }
     if (metodo === 'POST' && pathname.startsWith('/api/op/')) {
-      let nome;
-      try { nome = decodeURIComponent(pathname.slice('/api/op/'.length)); } catch { throw new HttpErro(400, 'Caminho inválido.'); }
+      let op;
+      try { op = decodeURIComponent(pathname.slice('/api/op/'.length)); } catch { throw new HttpErro(400, 'Caminho inválido.'); }
       const args = await lerJson(req);
-      const dados = store.aplicar(nome, args && typeof args === 'object' ? args : {});
+      if (OPS_SO_POR_ROTA.has(op)) throw new HttpErro(400, `A operação ${op} só funciona pela rota /api/foto.`);
+      const dados = store.aplicar(op, args && typeof args === 'object' ? args : {});
       return enviarJson(res, 200, { dados });
     }
     if (metodo === 'GET' && pathname === '/api/docs') return enviarJson(res, 200, listarDocs(dataDir));
@@ -256,16 +271,10 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     }
     if (metodo === 'POST' && pathname === '/api/foto') return foto(req, res);
     if (metodo === 'DELETE' && pathname === '/api/foto') return removerFoto(url, res);
-    if (metodo === 'GET' && pathname === '/fundo') {
-      const nome = fotoAtual(store.get().aparencia, new Date());
-      const abs = nome && arquivoDaGaleria(nome);
-      if (!abs) return enviarJson(res, 404, { erro: 'Sem foto de fundo.' });
-      return servirArquivo(res, abs, 'no-store');
-    }
     if (metodo === 'GET' && pathname.startsWith('/fundo/')) {
-      let nome;
-      try { nome = decodeURIComponent(pathname.slice('/fundo/'.length)); } catch { nome = null; }
-      const abs = arquivoDaGaleria(nome);
+      let arq;
+      try { arq = decodeURIComponent(pathname.slice('/fundo/'.length)); } catch { arq = null; }
+      const abs = arquivoDaGaleria(arq);
       if (!abs) return enviarJson(res, 404, { erro: 'Foto não encontrada.' });
       return servirArquivo(res, abs, 'public, max-age=86400');
     }
@@ -274,6 +283,7 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
       const porta = server.address().port;
       const hostOk = [`127.0.0.1:${porta}`, `localhost:${porta}`];
@@ -331,6 +341,14 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
 // ---------- execução direta ----------
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = loadConfig();
+  // Rodando oculto (wscript) não há console: qualquer erro não tratado vai para o log antes de sair.
+  const fatal = (tipo) => (e) => {
+    registrarNoLog(cfg.dataDir, `erro fatal (${tipo}): ${e?.stack || e}`);
+    console.error(`painel-dev: erro fatal (${tipo})`, e);
+    process.exit(1);
+  };
+  process.on('uncaughtException', fatal('uncaughtException'));
+  process.on('unhandledRejection', fatal('unhandledRejection'));
   try {
     const srv = await criarServidor(cfg);
     console.log(`painel-dev em ${srv.url}`);
@@ -341,9 +359,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (aoErroDeEscuta(e) === 'ja-rodando') {
       const msg = `painel-dev já está rodando na porta ${cfg.port}`;
       console.log(msg);
-      try { fs.appendFileSync(path.join(cfg.dataDir, 'painel-dev.log'), `${localIsoTimestamp()} ${msg}\n`); } catch { /* ignora */ }
+      registrarNoLog(cfg.dataDir, msg);
       process.exit(0);
     }
+    registrarNoLog(cfg.dataDir, `falha ao iniciar (${e.message})`);
     console.error(`painel-dev: falha ao iniciar (${e.message})`);
     process.exit(1);
   }

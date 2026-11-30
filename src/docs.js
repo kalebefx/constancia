@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { renomearComRetentativa } from './arquivos.js';
 
 export class DocError extends Error {
   constructor(mensagem) {
@@ -94,7 +95,7 @@ export function salvarDoc(root, caminho, texto) {
   let trocado = false;
   try {
     fs.writeFileSync(tmp, texto, 'utf8');
-    fs.renameSync(tmp, real);
+    renomearComRetentativa(tmp, real);
     trocado = true;
   } finally {
     if (!trocado) fs.rmSync(tmp, { force: true });

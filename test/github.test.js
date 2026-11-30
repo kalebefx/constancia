@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -7,8 +7,11 @@ import { parseContributions, createGithub } from '../src/github.js';
 
 const html = fs.readFileSync(new URL('./fixtures/contributions.html', import.meta.url), 'utf8');
 
+const criados = [];
+after(() => { for (const d of criados) fs.rmSync(d, { recursive: true, force: true }); });
+const tmpDir = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')); criados.push(d); return d; };
 function tmpCache() {
-  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gh-')), 'github-cache.json');
+  return path.join(tmpDir(), 'github-cache.json');
 }
 const resp = (body, status = 200) => ({ ok: status === 200, status, text: async () => body });
 
@@ -162,7 +165,7 @@ test('fetch abortado por timeout mantém cache e loga uma vez', async () => {
 });
 
 test('falha ao gravar cache é logada uma vez por sequência de falhas', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
+  const dir = tmpDir();
   const cacheFile = path.join(dir, 'inexistente', 'cache.json'); // pasta não existe => gravação falha
   const logs = [];
   const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: (m) => logs.push(m) });
@@ -203,4 +206,53 @@ test('ouvinte que lança é logado uma vez e não impede os demais', async () =>
   assert.equal(chamado, 2);
   const avisos = logs.filter((m) => m.includes('ouvinte quebrado'));
   assert.equal(avisos.length, 1);
+});
+
+test('usuário vazio desliga o bloco: nada é buscado e get() é null', async () => {
+  let chamadas = 0;
+  const cacheFile = tmpCache();
+  fs.writeFileSync(cacheFile, JSON.stringify({ dias: [], total: 3, sequencia: 0 }));
+  const g = createGithub({ user: '', cacheFile, fetchFn: async () => { chamadas++; return resp(html); }, log: () => {} });
+  g.iniciar();
+  await g.atualizar();
+  g.parar();
+  assert.equal(chamadas, 0);
+  assert.equal(g.get(), null);
+});
+
+test('depois de uma falha tenta de novo em retentativaMs e volta ao normal', async () => {
+  let chamadas = 0;
+  const fetchFn = async () => { chamadas++; if (chamadas === 1) throw new Error('offline'); return resp(html); };
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), intervaloMs: 60_000, retentativaMs: 40, fetchFn, log: () => {} });
+  try {
+    g.iniciar();
+    const fim = Date.now() + 2000;
+    while (g.get() === null && Date.now() < fim) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(g.get()?.total, 15);
+    assert.equal(chamadas, 2);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(chamadas, 2, 'sucesso não agenda mais novas tentativas');
+  } finally { g.parar(); }
+});
+
+test('parar cancela a nova tentativa agendada', async () => {
+  let chamadas = 0;
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), intervaloMs: 60_000, retentativaMs: 40, fetchFn: async () => { chamadas++; throw new Error('offline'); }, log: () => {} });
+  g.iniciar();
+  await g.atualizar();
+  g.parar();
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(chamadas, 1);
+});
+
+test('falha no rename do cache não deixa .tmp para trás', async () => {
+  const dir = tmpDir();
+  const cacheFile = path.join(dir, 'github-cache.json');
+  fs.mkdirSync(cacheFile); // rename para cima de uma pasta falha
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: (m) => logs.push(m) });
+  await g.atualizar();
+  assert.equal(g.get().total, 15);
+  assert.equal(fs.existsSync(`${cacheFile}.tmp`), false);
+  assert.ok(logs.some((m) => m.includes('cache')));
 });

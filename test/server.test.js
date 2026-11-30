@@ -17,7 +17,7 @@ before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-srv-'));
   fs.writeFileSync(path.join(dir, 'dados.json'), JSON.stringify(dadosIniciais(), null, 2));
   fs.writeFileSync(path.join(dir, 'nota.md'), '# oi');
-  srv = await criarServidor({ dataDir: dir, githubUser: 'x', port: 0, fetchFn: fetchFalso });
+  srv = await criarServidor({ dataDir: dir, githubUser: 'x', nome: 'Fulana', port: 0, fetchFn: fetchFalso });
   base = srv.url.replace(/\/$/, '');
 });
 after(async () => {
@@ -93,8 +93,8 @@ const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
 const enviarFoto = (bytes, tipo = 'image/png') => fetch(base + '/api/foto', { method: 'POST', headers: { 'Content-Type': tipo }, body: bytes });
 const apar = async () => (await json(await fetch(base + '/api/dados'))).dados.aparencia;
 
-test('foto: adiciona à galeria, seleciona, /fundo serve; tipo inválido 415; >15MB 413', async () => {
-  assert.equal((await fetch(base + '/fundo')).status, 404);
+test('foto: adiciona à galeria, seleciona, /fundo/<nome> serve; tipo inválido 415; >15MB 413', async () => {
+  assert.equal((await fetch(base + '/fundo')).status, 404); // rota antiga (sem nome) não existe mais
   const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
   const r = await enviarFoto(bytes, 'image/jpeg');
   assert.equal(r.status, 200);
@@ -104,10 +104,10 @@ test('foto: adiciona à galeria, seleciona, /fundo serve; tipo inválido 415; >1
   assert.equal(a.foto, a.fotos[0]);
   assert.ok(fs.existsSync(path.join(dir, 'wallpaper', a.foto)));
   assert.equal(fs.readdirSync(path.join(dir, 'wallpaper')).some((n) => n.endsWith('.tmp')), false);
-  const f = await fetch(base + '/fundo');
+  const f = await fetch(base + '/fundo/' + a.foto);
   assert.equal(f.status, 200);
   assert.equal(f.headers.get('content-type'), 'image/jpeg');
-  assert.equal(f.headers.get('cache-control'), 'no-store');
+  assert.equal(f.headers.get('x-content-type-options'), 'nosniff');
   const ruim = await fetch(base + '/api/foto', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'x' });
   assert.equal(ruim.status, 415);
   const grande = await enviarFoto(Buffer.alloc(15 * 1024 * 1024 + 1));
@@ -137,13 +137,13 @@ test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e prot
   assert.equal(o.status, 200);
   assert.equal((await apar()).foto, primeira);
   assert.equal((await post('/api/op/definirAparencia', { foto: 'fundo-ffffffff.png' })).status, 400);
-  // troca horária: /api/wallpaper reporta fotoAtual da galeria e /fundo serve essa foto
+  // troca horária: /api/wallpaper reporta fotoAtual da galeria e /fundo/<fotoAtual> serve essa foto
   o = await post('/api/op/definirAparencia', { troca: 'horaria' });
   assert.equal(o.status, 200);
   const w = await json(await fetch(base + '/api/wallpaper'));
   assert.ok(a.fotos.includes(w.aparencia.fotoAtual));
   assert.equal(w.aparencia.troca, 'horaria');
-  const f = await fetch(base + '/fundo');
+  const f = await fetch(base + '/fundo/' + w.aparencia.fotoAtual);
   assert.equal(f.status, 200);
   assert.deepEqual(Buffer.from(await f.arrayBuffer()), fs.readFileSync(path.join(dir, 'wallpaper', w.aparencia.fotoAtual)));
   await post('/api/op/definirAparencia', { troca: 'desligada' });
@@ -279,3 +279,107 @@ for (const [rotulo, escrever] of [
     }
   });
 }
+
+test('/api/config devolve só o nome, com as mesmas proteções de Host', async () => {
+  const r = await fetch(base + '/api/config');
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { nome: 'Fulana' });
+  const porta = new URL(base).port;
+  const status = await new Promise((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: porta, path: '/api/config', headers: { Host: 'evil.example.com' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
+  });
+  assert.equal(status, 403);
+});
+
+test('todas as respostas levam X-Content-Type-Options: nosniff', async () => {
+  for (const rota of ['/api/saude', '/painel/', '/api/nada', '/wallpaper/wallpaper.js']) {
+    assert.equal((await fetch(base + rota)).headers.get('x-content-type-options'), 'nosniff', rota);
+  }
+});
+
+test('adicionarFoto/removerFoto pela rota genérica /api/op dão 400', async () => {
+  for (const op of ['adicionarFoto', 'removerFoto']) {
+    const r = await post('/api/op/' + op, { nome: 'fundo-12345678.png' });
+    assert.equal(r.status, 400, op);
+    assert.match((await r.json()).erro, /\/api\/foto/);
+  }
+});
+
+test('githubUser vazio: o servidor não busca nada no GitHub', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-gh-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dadosIniciais()));
+    let chamadas = 0;
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: async () => { chamadas++; throw new Error('não deveria buscar'); } });
+    try {
+      const w = await (await fetch(s.url + 'api/wallpaper')).json();
+      assert.equal(w.github, null);
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(chamadas, 0);
+    } finally { await s.fechar(); }
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('avisos do store vão para o painel-dev.log', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-log-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.match(fs.readFileSync(path.join(d, 'painel-dev.log'), 'utf8'), /\[store\] dados\.json com erro/);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('inicialização com dados ok apaga *.tmp velhos da pasta de dados e de wallpaper/', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-tmp-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dadosIniciais()));
+    fs.writeFileSync(path.join(d, 'dados.json.tmp'), 'velho');
+    fs.writeFileSync(path.join(d, 'github-cache.json.tmp'), 'velho');
+    fs.writeFileSync(path.join(d, 'nota.md'), '# fica');
+    fs.mkdirSync(path.join(d, 'wallpaper'));
+    fs.writeFileSync(path.join(d, 'wallpaper', 'fundo-aaaaaaaa.png.tmp'), 'velho');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')), []);
+    assert.deepEqual(fs.readdirSync(path.join(d, 'wallpaper')), []);
+    assert.ok(fs.existsSync(path.join(d, 'nota.md')));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('inicialização com dados.json quebrado não apaga *.tmp', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-tmp2-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado');
+    fs.writeFileSync(path.join(d, 'dados.json.tmp'), 'talvez útil');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.ok(fs.existsSync(path.join(d, 'dados.json.tmp')));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('pasta de dados inexistente: op e envio de foto dão 400 e a pasta não é criada', async () => {
+  const pai = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-sem-'));
+  const d = path.join(pai, 'nao-existe');
+  try {
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    try {
+      const r = await fetch(s.url + 'api/op/adicionarTarefa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: 'a', data: localDate() }) });
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).erro, /não encontrado/);
+      const f = await fetch(s.url + 'api/foto', { method: 'POST', headers: { 'Content-Type': 'image/png' }, body: PNG });
+      assert.equal(f.status, 400);
+      assert.equal(fs.existsSync(d), false);
+    } finally { await s.fechar(); }
+  } finally {
+    fs.rmSync(pai, { recursive: true, force: true });
+  }
+});

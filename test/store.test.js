@@ -1,5 +1,5 @@
 process.env.TZ = 'America/Sao_Paulo';
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,7 +8,9 @@ const { createStore } = await import('../src/store.js');
 const { OpError } = await import('../src/ops.js');
 
 const base = { versao: 1, projetos: [], tarefas: [], recorrentes: [], recorrentesFeitas: {}, aparencia: { foto: null, escurecer: 0.45 } };
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'painel-'));
+const criados = [];
+after(() => { for (const d of criados) fs.rmSync(d, { recursive: true, force: true }); });
+const tmp = () => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-')); criados.push(d); return d; };
 const escrever = (dir, obj) => fs.writeFileSync(path.join(dir, 'dados.json'), typeof obj === 'string' ? obj : JSON.stringify(obj));
 async function ate(cond, ms = 2000) {
   const fim = Date.now() + ms;
@@ -140,10 +142,8 @@ test('falha ao gravar o registro não impede o evento nem a gravação', () => {
   const dir = tmp();
   escrever(dir, base);
   fs.mkdirSync(path.join(dir, 'registro.jsonl')); // append vai falhar (EISDIR)
-  const s = createStore(dir);
-  const aviso = console.warn;
   const avisos = [];
-  console.warn = (...a) => avisos.push(a.join(' '));
+  const s = createStore(dir, { log: (m) => avisos.push(m) });
   try {
     let n = 0;
     s.onChange(() => n++);
@@ -152,7 +152,7 @@ test('falha ao gravar o registro não impede o evento nem a gravação', () => {
     assert.equal(s.get().tarefas.length, 1);
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8')).tarefas.length, 1);
     assert.ok(avisos.some((m) => /registro/.test(m)));
-  } finally { console.warn = aviso; s.fechar(); }
+  } finally { s.fechar(); }
 });
 
 test('validação: campos opcionais ausentes ganham padrão', () => {
@@ -186,12 +186,12 @@ test('validação: tipos errados viram erro e mantêm os dados anteriores', asyn
 test('arquivo apagado depois do início: após a carência vira erro; voltar limpa', async () => {
   const dir = tmp();
   escrever(dir, base);
-  const s = createStore(dir);
+  const s = createStore(dir, { carenciaSumiuMs: 400 });
   try {
     let n = 0;
     s.onChange(() => n++);
     fs.rmSync(path.join(dir, 'dados.json'));
-    await new Promise((r) => setTimeout(r, 900));
+    await new Promise((r) => setTimeout(r, 100));
     assert.equal(s.erro(), null, 'ainda dentro da carência');
     assert.ok(await ate(() => s.erro() !== null, 3000), 'erro após a carência');
     assert.match(s.erro(), /dados\.json sumiu/);
@@ -207,7 +207,7 @@ test('arquivo apagado depois do início: após a carência vira erro; voltar lim
 test('arquivo apagado: aplicar recria o arquivo e limpa o erro', async () => {
   const dir = tmp();
   escrever(dir, base);
-  const s = createStore(dir);
+  const s = createStore(dir, { carenciaSumiuMs: 200 });
   try {
     fs.rmSync(path.join(dir, 'dados.json'));
     assert.ok(await ate(() => s.erro() !== null, 3000));
@@ -220,12 +220,12 @@ test('arquivo apagado: aplicar recria o arquivo e limpa o erro', async () => {
 test('apagar e recriar rápido (rename atômico) não gera erro', async () => {
   const dir = tmp();
   escrever(dir, base);
-  const s = createStore(dir);
+  const s = createStore(dir, { carenciaSumiuMs: 400 });
   try {
     fs.rmSync(path.join(dir, 'dados.json'));
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 100));
     escrever(dir, base);
-    await new Promise((r) => setTimeout(r, 1800));
+    await new Promise((r) => setTimeout(r, 700));
     assert.equal(s.erro(), null);
   } finally { s.fechar(); }
 });
@@ -253,5 +253,83 @@ test('aparencia legada (só foto) vira galeria de um item', () => {
   const s = createStore(dir);
   try {
     assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada' });
+  } finally { s.fechar(); }
+});
+
+test('aplicar sobre dados.json quebrado guarda uma cópia .invalido-<data> antes de gravar e loga', () => {
+  const dir = tmp();
+  escrever(dir, { ...base, tarefas: [{ id: 'x', texto: 'antiga', data: '2026-11-29', feita: false }] });
+  const logs = [];
+  const s = createStore(dir, { log: (m) => logs.push(m) });
+  try {
+    escrever(dir, '{ quebrado à mão');
+    s.aplicar('adicionarTarefa', { texto: 'nova', data: '2026-11-29' });
+    const copias = fs.readdirSync(dir).filter((n) => n.startsWith('dados.json.invalido-'));
+    assert.equal(copias.length, 1);
+    assert.match(copias[0], /^dados\.json\.invalido-\d{8}-\d{6}$/);
+    assert.equal(fs.readFileSync(path.join(dir, copias[0]), 'utf8'), '{ quebrado à mão');
+    const disco = JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'));
+    assert.deepEqual(disco.tarefas.map((t) => t.texto), ['antiga', 'nova']);
+    assert.ok(logs.some((m) => m.includes(copias[0])), 'o log cita a cópia');
+  } finally { s.fechar(); }
+});
+
+test('op que falha sobre dados.json quebrado não cria cópia nem mexe no arquivo', () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir, { log: () => {} });
+  try {
+    escrever(dir, '{ quebrado');
+    assert.throws(() => s.aplicar('adicionarTarefa', { texto: '', data: '2026-11-29' }), OpError);
+    assert.equal(fs.readdirSync(dir).some((n) => n.startsWith('dados.json.invalido-')), false);
+    assert.equal(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'), '{ quebrado');
+  } finally { s.fechar(); }
+});
+
+test('erros de dados.json vão para o logger injetado', async () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const logs = [];
+  const s = createStore(dir, { log: (m) => logs.push(m) });
+  try {
+    escrever(dir, '{ quebrado');
+    assert.ok(await ate(() => s.erro() !== null));
+    assert.ok(logs.some((m) => /dados\.json com erro/.test(m)));
+  } finally { s.fechar(); }
+});
+
+test('pasta de dados inexistente: aplicar recusa com OpError e não cria a pasta', () => {
+  const pai = tmp();
+  const dir = path.join(pai, 'nao-existe');
+  const s = createStore(dir, { log: () => {} });
+  try {
+    assert.throws(() => s.aplicar('adicionarTarefa', { texto: 'a', data: '2026-11-29' }),
+      (e) => e instanceof OpError && e.message.includes('não encontrado em') && e.message.includes(dir) && /npm run seed/.test(e.message));
+    assert.equal(fs.existsSync(dir), false);
+  } finally { s.fechar(); }
+});
+
+test('dados.json ausente desde o início: aplicar recusa e não cria o arquivo', () => {
+  const dir = tmp();
+  const s = createStore(dir, { log: () => {} });
+  try {
+    assert.throws(() => s.aplicar('adicionarTarefa', { texto: 'a', data: '2026-11-29' }), OpError);
+    assert.equal(fs.existsSync(path.join(dir, 'dados.json')), false);
+    assert.equal(fs.existsSync(path.join(dir, 'registro.jsonl')), false);
+  } finally { s.fechar(); }
+});
+
+test('pasta que aparece depois do início é observada (nova tentativa periódica do watcher)', async () => {
+  const pai = tmp();
+  const dir = path.join(pai, 'chega-depois');
+  const s = createStore(dir, { log: () => {}, intervaloObservarMs: 50 });
+  try {
+    assert.match(s.erro(), /npm run seed/);
+    await new Promise((r) => setTimeout(r, 120));
+    fs.mkdirSync(dir);
+    escrever(dir, { ...base, tarefas: [{ id: 'z', texto: 'chegou', data: '2026-11-29', feita: false }] });
+    assert.ok(await ate(() => s.erro() === null && s.get().tarefas.length === 1, 3000), 'store pega o arquivo novo');
+    s.aplicar('adicionarTarefa', { texto: 'depois', data: '2026-11-29' });
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8')).tarefas.length, 2);
   } finally { s.fechar(); }
 });

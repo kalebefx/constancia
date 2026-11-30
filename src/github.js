@@ -1,10 +1,13 @@
 // Contribuições do GitHub: busca o HTML público, interpreta, guarda em cache no disco.
 // Falhas (offline, não-200, formato mudou) mantêm o cache e nunca propagam erro.
+// Usuário vazio = bloco desligado: nada é buscado.
 
 import fs from 'node:fs';
 import { localDate, addDays } from './dates.js';
+import { renomearComRetentativa } from './arquivos.js';
 
 const TRES_HORAS = 3 * 60 * 60 * 1000;
+const DEZ_MINUTOS = 10 * 60 * 1000;
 const TIMEOUT_MS = 20_000;
 
 function atributo(tag, nome) {
@@ -50,9 +53,11 @@ export function parseContributions(html, hoje = localDate()) {
   return { dias, total, sequencia };
 }
 
-export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchFn = fetch, log = console.warn }) {
+export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, retentativaMs = DEZ_MINUTOS, fetchFn = fetch, log = console.warn }) {
+  const ligado = typeof user === 'string' && user.trim() !== '';
   let dados = null;
   let timer = null;
+  let timerRetentativa = null;
   let emVoo = null;
   let falhando = false;
   let cacheFalhando = false;
@@ -70,7 +75,7 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
     try {
       const tmp = `${cacheFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(dados));
-      fs.renameSync(tmp, cacheFile);
+      renomearComRetentativa(tmp, cacheFile);
       cacheFalhando = false;
     } catch (e) {
       if (!cacheFalhando) log(`github: não foi possível gravar o cache (${e.message})`);
@@ -80,7 +85,7 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
 
   async function buscar() {
     try {
-      const r = await fetchFn(`https://github.com/users/${encodeURIComponent(user)}/contributions`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
+      const r = await fetchFn(`https://github.com/users/${encodeURIComponent(user.trim())}/contributions`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const novo = parseContributions(await r.text());
       dados = novo;
@@ -89,6 +94,7 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
     } catch (e) {
       if (!falhando) log(`github: falha ao atualizar contribuições (${e.message}); mantendo cache`);
       falhando = true;
+      agendarRetentativa();
       return;
     }
     for (const cb of ouvintes) {
@@ -102,7 +108,15 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
     }
   }
 
+  // Depois de uma falha (ex.: sem internet no boot), tenta de novo antes do próximo ciclo normal.
+  function agendarRetentativa() {
+    if (!timer || timerRetentativa) return; // só com o ciclo ligado (iniciar) e uma por vez
+    timerRetentativa = setTimeout(() => { timerRetentativa = null; atualizar(); }, retentativaMs);
+    timerRetentativa.unref?.();
+  }
+
   function atualizar() {
+    if (!ligado) return Promise.resolve();
     emVoo ??= buscar().finally(() => { emVoo = null; });
     return emVoo;
   }
@@ -112,16 +126,19 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
     atualizar,
     onAtualizado(cb) { ouvintes.push(cb); },
     iniciar() {
+      if (!ligado) return;
       carregarCache();
-      atualizar();
       if (!timer) {
         timer = setInterval(atualizar, intervaloMs);
         timer.unref?.();
       }
+      atualizar();
     },
     parar() {
       if (timer) clearInterval(timer);
       timer = null;
+      clearTimeout(timerRetentativa);
+      timerRetentativa = null;
     },
   };
 }

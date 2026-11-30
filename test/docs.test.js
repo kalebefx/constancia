@@ -1,12 +1,16 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { listarDocs, lerDoc, salvarDoc, DocError } from '../src/docs.js';
 
+const criados = [];
+after(() => { for (const p of criados) fs.rmSync(p, { recursive: true, force: true }); });
+
 function arvore() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'docs-'));
+  criados.push(root, path.join(path.dirname(root), 'fora-' + path.basename(root) + '.md'));
   fs.writeFileSync(path.join(root, 'A.md'), 'a');
   fs.mkdirSync(path.join(root, 'sub'));
   fs.writeFileSync(path.join(root, 'sub', 'B.md'), 'b');
