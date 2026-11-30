@@ -421,37 +421,69 @@ function editorManual(p) {
     h('p', { class: 'nota-rodape', text: 'Arraste ou use as setas do teclado. Salva quando você solta.' }));
 }
 
-function editorContagem(p) {
-  const g = p.progresso;
-  const feitos = Number(g.feitos) || 0;
-  const total = Number(g.total) > 0 ? Number(g.total) : '';
-  const unidade = typeof g.unidade === 'string' ? g.unidade : '';
-  const salvar = (mud, msg) => {
-    const novo = { tipo: 'contagem', feitos, unidade, ...mud };
-    if (total !== '' && !('total' in mud)) novo.total = total;
-    if (novo.total === '' || novo.total === undefined) delete novo.total;
-    if (!novo.unidade) delete novo.unidade;
-    const txt = msg || (novo.total ? `Contagem: ${novo.feitos}/${novo.total}${novo.unidade ? ` ${novo.unidade}` : ''}.` : 'Contagem atualizada.');
-    return salvarProgresso(p, novo, txt);
+// Contagem: cada clique/edição parte do valor mais novo (inclusive o que ainda está sendo salvo),
+// e as gravações do mesmo projeto vão em fila, na ordem. Assim dois "+" rápidos somam 2 e
+// mudar "feitos" e logo depois "total" mantém os dois.
+const contagemPendente = new Map(); // id do projeto -> progresso ainda não confirmado pelo servidor
+const filaContagem = new Map(); // id do projeto -> Promise da última gravação
+
+function lerContagem(g) {
+  return {
+    feitos: Number(g?.feitos) || 0,
+    total: Number(g?.total) > 0 ? Number(g.total) : '',
+    unidade: typeof g?.unidade === 'string' ? g.unidade : '',
   };
+}
+const contagemAtual = (id) => contagemPendente.get(id) || projetoPorId(id)?.progresso || {};
+
+function salvarContagem(id, mudanca) {
+  const atual = projetoPorId(id);
+  if (!atual) return Promise.resolve(false);
+  const antes = contagemAtual(id);
+  const base = lerContagem(antes);
+  const mud = mudanca(base);
+  const novo = { tipo: 'contagem', feitos: base.feitos, unidade: base.unidade, ...mud };
+  if (base.total !== '' && !('total' in mud)) novo.total = base.total;
+  if (novo.total === '' || novo.total === undefined) delete novo.total;
+  if (!novo.unidade) delete novo.unidade;
+  const txt = novo.total ? `Contagem: ${novo.feitos}/${novo.total}${novo.unidade ? ` ${novo.unidade}` : ''}.` : 'Contagem atualizada.';
+  contagemPendente.set(id, novo);
+  if (drawerId === id) desenharDrawer(); // mostra o novo número na hora
+  const anterior = filaContagem.get(id) || Promise.resolve();
+  const vez = anterior
+    .then(() => salvarProgresso({ ...atual, progresso: antes }, novo, txt))
+    .finally(() => {
+      if (filaContagem.get(id) === vez) filaContagem.delete(id);
+      if (contagemPendente.get(id) === novo) {
+        contagemPendente.delete(id);
+        if (drawerId === id) desenharDrawer();
+      }
+    });
+  filaContagem.set(id, vez);
+  return vez;
+}
+
+function editorContagem(p) {
+  const { feitos, total, unidade } = lerContagem(contagemAtual(p.id));
+  const salvar = (mudanca) => salvarContagem(p.id, mudanca);
   const numero = (v) => (v === '' ? NaN : Number(v));
   return h('div', { class: 'editor-prog' },
     h('div', { class: 'contagem' },
       h('div', { class: 'stepper', role: 'group', 'aria-label': 'Feitos' },
-        h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Menos um', 'data-k': 'pd-menos', disabled: feitos <= 0, onclick: () => salvar({ feitos: Math.max(0, feitos - 1) }) }, icone('menos', 16)),
+        h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Menos um', 'data-k': 'pd-menos', disabled: feitos <= 0, onclick: () => salvar((b) => ({ feitos: Math.max(0, b.feitos - 1) })) }, icone('menos', 16)),
         h('input', {
           class: 'input input-num', type: 'number', min: 0, step: 1, value: feitos, 'data-k': 'pd-feitos', 'aria-label': 'Quantos já foram feitos',
-          onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n < 0) { e.target.value = feitos; toast('Use um número igual ou maior que zero.', { erro: true }); return; } agendar(`feitos-${p.id}`, () => salvar({ feitos: n }), 450); },
+          onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n < 0) { e.target.value = feitos; toast('Use um número igual ou maior que zero.', { erro: true }); return; } agendar(`feitos-${p.id}`, () => salvar(() => ({ feitos: n })), 450); },
         }),
-        h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Mais um', 'data-k': 'pd-mais', onclick: () => salvar({ feitos: total !== '' ? Math.min(total, feitos + 1) : feitos + 1 }) }, icone('mais', 16))),
+        h('button', { type: 'button', class: 'btn-icone', 'aria-label': 'Mais um', 'data-k': 'pd-mais', onclick: () => salvar((b) => ({ feitos: b.total !== '' ? Math.min(b.total, b.feitos + 1) : b.feitos + 1 })) }, icone('mais', 16))),
       h('span', { class: 'contagem-de', text: 'de' }),
       h('input', {
         class: 'input input-num', type: 'number', min: 1, step: 1, value: total, placeholder: 'total', 'data-k': 'pd-total', 'aria-label': 'Total',
-        onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n <= 0) { e.target.value = total; toast('O total precisa ser maior que zero.', { erro: true }); return; } agendar(`total-${p.id}`, () => salvar({ total: n }), 450); },
+        onchange: (e) => { const n = numero(e.target.value); if (!Number.isFinite(n) || n <= 0) { e.target.value = total; toast('O total precisa ser maior que zero.', { erro: true }); return; } agendar(`total-${p.id}`, () => salvar(() => ({ total: n })), 450); },
       }),
       h('input', {
         class: 'input input-unidade', value: unidade, placeholder: 'ex.: sprints', 'data-k': 'pd-unidade', 'aria-label': 'Unidade (opcional)', maxlength: 30,
-        onchange: (e) => salvar({ unidade: e.target.value.trim() }),
+        onchange: (e) => { const u = e.target.value.trim(); salvar(() => ({ unidade: u })); },
       })),
     h('p', { class: 'nota-rodape', text: 'Use + e − sempre que avançar. Ex.: 4 de 17 sprints.' }));
 }
@@ -615,7 +647,7 @@ function rodape(p) {
   const botoes = [];
   if (p.status === 'ideia') botoes.push(h('button', { type: 'button', class: 'btn btn-pri', 'data-k': 'pd-comecar', onclick: () => comecar(p) }, icone('play', 15), 'Começar projeto'));
   if (p.status === 'ativo' || p.status === 'aguardando') {
-    botoes.push(h('button', { type: 'button', class: 'btn btn-sec', 'data-k': 'pd-concluir', onclick: () => mudarStatus(p, 'concluido', `“${p.nome}” concluído. Parabéns, usuário!`) }, icone('trofeu', 15), 'Marcar como concluído'));
+    botoes.push(h('button', { type: 'button', class: 'btn btn-sec', 'data-k': 'pd-concluir', onclick: () => mudarStatus(p, 'concluido', `“${p.nome}” concluído. Parabéns${estado.nome ? `, ${estado.nome}` : ''}!`) }, icone('trofeu', 15), 'Marcar como concluído'));
   }
   if (p.status === 'concluido') botoes.push(h('button', { type: 'button', class: 'btn btn-sec', 'data-k': 'pd-reabrir', onclick: () => mudarStatus(p, 'ativo', 'Projeto reaberto.') }, 'Reabrir projeto'));
   if (p.status === 'arquivado') botoes.push(h('button', { type: 'button', class: 'btn btn-sec', 'data-k': 'pd-desarquivar', onclick: () => mudarStatus(p, 'ativo', 'Projeto desarquivado. Ele voltou para Ativos.') }, 'Desarquivar'));

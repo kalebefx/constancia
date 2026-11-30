@@ -20,6 +20,8 @@ let iframe = null;
 let observador = null;
 let refs = {};
 let fotoNoAr = null; // aparencia.fotoAtual de /api/wallpaper (o que está na tela agora)
+let trocaDoNoAr = null; // aparencia.troca na mesma resposta: se a troca mudou, fotoNoAr está velha
+let seqNoAr = 0; // só a resposta do pedido mais recente vale
 let relogio = null;
 let ativo = false;
 
@@ -43,13 +45,24 @@ export function aoSair() {
 const urlFoto = (nome) => `/fundo/${encodeURIComponent(nome)}`;
 const ap = () => estado.dados.aparencia;
 
+/** Foto no ar só vale se veio com a mesma troca que está nos dados agora. */
+const noArAtual = () => (trocaDoNoAr === ap().troca ? fotoNoAr : null);
+
 async function buscarFotoNoAr() {
   if (!ativo) return;
+  const meu = ++seqNoAr;
   try {
     const r = await api.get('/api/wallpaper');
+    if (meu !== seqNoAr) return; // chegou depois de um pedido mais novo: descarta
     const nome = r?.aparencia?.fotoAtual;
     const novo = typeof nome === 'string' && nome ? nome : null;
-    if (novo !== fotoNoAr) { fotoNoAr = novo; desenharGaleria(); desenharAjustes(); }
+    const troca = typeof r?.aparencia?.troca === 'string' ? r.aparencia.troca : null;
+    if (novo !== fotoNoAr || troca !== trocaDoNoAr) {
+      fotoNoAr = novo;
+      trocaDoNoAr = troca;
+      desenharGaleria();
+      desenharAjustes();
+    }
   } catch { /* sem servidor: mantém o último */ }
 }
 
@@ -58,6 +71,10 @@ async function buscarFotoNoAr() {
 async function enviarFotos(lista) {
   const arquivos = [...(lista || [])];
   if (!arquivos.length || envio) return;
+  if (ap().fotos.length >= MAX_FOTOS) {
+    toast(`A galeria já tem ${MAX_FOTOS} fotos, o máximo. Apague alguma para colocar novas.`, { erro: true });
+    return;
+  }
   const validos = arquivos.filter((a) => TIPOS_OK.includes(a.type) && a.size > 0 && a.size <= LIMITE);
   const pulados = arquivos.length - validos.length;
   if (!validos.length) {
@@ -68,7 +85,8 @@ async function enviarFotos(lista) {
   desenharGaleria();
   let enviadas = 0;
   let limite = false;
-  let falha = null;
+  let falhas = 0;
+  let falha = null; // mensagem da última falha
   for (const arq of validos) {
     envio.atual += 1;
     desenharProgresso();
@@ -77,12 +95,12 @@ async function enviarFotos(lista) {
       enviadas += 1;
     } catch (e) {
       if (e.status === 409) { limite = true; break; }
+      falhas += 1;
       falha = e.message;
     }
   }
   envio = null;
-  await recarregar();
-  buscarFotoNoAr();
+  await recarregar(); // o redesenho (atualizar) já confere a foto no ar
   if (limite) {
     toast(`A galeria chegou ao limite de ${MAX_FOTOS} fotos${enviadas ? ` (${enviadas} ${enviadas === 1 ? 'foi adicionada' : 'foram adicionadas'})` : ''}. Apague alguma para colocar novas.`, { erro: true });
   } else if (falha && !enviadas) {
@@ -90,7 +108,7 @@ async function enviarFotos(lista) {
   } else {
     const partes = [`${enviadas === 1 ? '1 foto adicionada' : `${enviadas} fotos adicionadas`}. A última já está selecionada.`];
     if (pulados) partes.push(`${pulados} ${pulados === 1 ? 'arquivo foi ignorado' : 'arquivos foram ignorados'} (formato ou tamanho).`);
-    if (falha) partes.push(`Uma falhou: ${falha}`);
+    if (falhas) partes.push(`${falhas === 1 ? 'Uma falhou' : `${falhas} falharam`}: ${falha}`);
     toast(partes.join(' '), { erro: !!falha });
   }
 }
@@ -102,7 +120,7 @@ function selecionar(nome) {
   executar('definirAparencia', { foto: nome }, {
     msg: troca === 'desligada' ? 'Foto selecionada. Já está no wallpaper.' : 'Foto selecionada. Com a troca ligada, ela volta a valer quando você desligar a troca.',
     desfazer: [['definirAparencia', { foto: antes }]],
-  }).then(buscarFotoNoAr);
+  });
 }
 
 function mudarTroca(troca) {
@@ -112,7 +130,7 @@ function mudarTroca(troca) {
   executar('definirAparencia', { troca }, {
     msg: `Troca automática: ${t.rotulo.toLowerCase()}.`,
     desfazer: [['definirAparencia', { troca: antes }]],
-  }).then(buscarFotoNoAr);
+  });
 }
 
 async function apagar(nome, n) {
@@ -128,8 +146,7 @@ async function apagar(nome, n) {
   } catch (e) {
     toast(`Não consegui apagar: ${e.message}`, { erro: true });
   }
-  await recarregar();
-  buscarFotoNoAr();
+  await recarregar(); // o redesenho (atualizar) já confere a foto no ar
   // foco vai para a foto que ficou no lugar (ou para "Adicionar fotos" se a galeria esvaziou)
   const botoes = document.querySelectorAll('.thumb-btn');
   (botoes[Math.min(n - 1, botoes.length - 1)] || refs.adicionar)?.focus();
@@ -200,6 +217,7 @@ function desenharProgresso() {
 
 function conteudoGaleria() {
   const { fotos, foto, troca } = ap();
+  const fotoNoArAgora = noArAtual();
   if (!fotos.length) {
     return vazio({
       icone: 'aparencia',
@@ -211,7 +229,7 @@ function conteudoGaleria() {
   return h('ul', { class: 'galeria-grade', 'aria-label': 'Fotos da galeria' }, fotos.map((nome, i) => {
     const n = i + 1;
     const sel = nome === foto;
-    const noAr = troca !== 'desligada' && nome === fotoNoAr;
+    const noAr = troca !== 'desligada' && nome === fotoNoArAgora;
     return h('li', { class: `thumb ${sel ? 'sel' : ''} ${noAr ? 'no-ar' : ''}` },
       h('button', {
         type: 'button', class: 'thumb-btn', 'aria-pressed': String(sel), 'data-k': `thumb-${nome}`,
@@ -292,13 +310,18 @@ function desenharAjustes() {
   // miniatura da foto no ar com o véu do escurecer (resposta instantânea ao slider)
   if (refs.miniatura?.isConnected) {
     const { foto, troca, escurecer } = ap();
-    const nome = troca === 'desligada' ? foto : (fotoNoAr || foto);
+    const nome = troca === 'desligada' ? foto : (noArAtual() || foto);
     const v = timer !== null && refs.slider ? Number(refs.slider.value) / 100 : Math.min(escurecer, MAX_ESCURECER);
-    refs.veu = h('span', { class: 'foto-veu', style: `opacity:${v}` });
-    refs.miniatura.replaceChildren(nome
-      ? h('div', { class: 'foto-thumb' }, h('img', { src: urlFoto(nome), alt: 'Foto no ar com o escurecimento', decoding: 'async' }), refs.veu)
-      : h('div', { class: 'foto-thumb foto-thumb-vazia' }, h('span', { text: 'Sem foto: fundo escuro liso' })),
-    nome ? h('span', { class: 'linha-sub', text: 'Foto no ar, já com o escurecimento.' }) : null);
+    if (refs.miniNome === nome && refs.veu?.isConnected) {
+      refs.veu.style.opacity = String(v); // mesma foto: não troca a imagem (sem piscar nem baixar de novo)
+    } else {
+      refs.miniNome = nome;
+      refs.veu = h('span', { class: 'foto-veu', style: `opacity:${v}` });
+      refs.miniatura.replaceChildren(nome
+        ? h('div', { class: 'foto-thumb' }, h('img', { src: urlFoto(nome), alt: 'Foto no ar com o escurecimento', decoding: 'async' }), refs.veu)
+        : h('div', { class: 'foto-thumb foto-thumb-vazia' }, h('span', { text: 'Sem foto: fundo escuro liso' })),
+      nome ? h('span', { class: 'linha-sub', text: 'Foto no ar, já com o escurecimento.' }) : null);
+    }
   }
 }
 
