@@ -1,1 +1,32 @@
-<!doctype html><meta charset="utf-8"><title>Wallpaper</title><p>wallpaper (em construção)</p>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wallpaper · painel-dev</title>
+<link rel="stylesheet" href="wallpaper.css">
+</head>
+<body>
+  <!-- fundo: duas camadas de foto (crossfade) + véu de escurecer -->
+  <div class="fundo" aria-hidden="true">
+    <div class="foto" id="fotoA"></div>
+    <div class="foto" id="fotoB"></div>
+    <div class="veu" id="veu"></div>
+  </div>
+
+  <!-- centro: hora, data e constância -->
+  <main class="center on-bg">
+    <div class="clock" id="clock"><span id="hh">--</span><span class="sep">:</span><span id="mm">--</span></div>
+    <div class="date" id="date"></div>
+    <div class="bloco streak" id="streak"></div>
+  </main>
+
+  <!-- canto superior direito: projetos -->
+  <section class="bloco projects on-bg" id="projetos" aria-label="Projetos"></section>
+
+  <!-- canto inferior direito: próximos prazos -->
+  <section class="bloco deadlines on-bg" id="prazos" aria-label="Próximos prazos"></section>
+
+  <script src="wallpaper.js" defer></script>
+</body>
+</html>
