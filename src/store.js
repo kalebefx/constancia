@@ -4,6 +4,8 @@ import { OPS, OpError } from './ops.js';
 import { localIsoTimestamp } from './dates.js';
 
 const MSG_AUSENTE = 'dados.json não encontrado: rode npm run seed';
+const MSG_SUMIU = 'dados.json sumiu — a próxima ação recria o arquivo';
+const CARENCIA_SUMIU_MS = 1500;
 
 const vazio = () => ({
   versao: 1,
@@ -19,7 +21,26 @@ function parsear(raw) {
   if (obj === null || typeof obj !== 'object' || Array.isArray(obj) || obj.versao === undefined) {
     throw new Error('campo "versao" ausente');
   }
-  return obj;
+  const lista = (k) => {
+    if (obj[k] === undefined) return [];
+    if (!Array.isArray(obj[k])) throw new Error(`campo "${k}" deve ser uma lista`);
+    return obj[k];
+  };
+  const objeto = (k, padrao) => {
+    if (obj[k] === undefined) return padrao;
+    if (obj[k] === null || typeof obj[k] !== 'object' || Array.isArray(obj[k])) {
+      throw new Error(`campo "${k}" deve ser um objeto`);
+    }
+    return obj[k];
+  };
+  return {
+    ...obj,
+    projetos: lista('projetos'),
+    tarefas: lista('tarefas'),
+    recorrentes: lista('recorrentes'),
+    recorrentesFeitas: objeto('recorrentesFeitas', {}),
+    aparencia: { ...vazio().aparencia, ...objeto('aparencia', {}) },
+  };
 }
 
 export function createStore(dataDir) {
@@ -31,6 +52,7 @@ export function createStore(dataDir) {
   let erro = null;
   let ultimoRaw = null; // último conteúdo bruto visto/escrito (evita eventos duplicados e ecos)
   let timer = null;
+  let timerSumiu = null;
   let watcher = null;
   let fechado = false;
 
@@ -47,14 +69,21 @@ export function createStore(dataDir) {
     } catch (e) {
       if (e.code === 'ENOENT') {
         if (ultimoRaw === null && erro === MSG_AUSENTE) return false;
-        // Ausência transitória (rename atômico) após já ter dados: ignora.
-        if (ultimoRaw !== null) return false;
+        // Ausência após já ter dados: tolera a carência (rename atômico) e só então avisa.
+        if (ultimoRaw !== null) {
+          if (!timerSumiu && erro !== MSG_SUMIU) {
+            timerSumiu = setTimeout(verificarSumiu, CARENCIA_SUMIU_MS);
+            timerSumiu.unref?.();
+          }
+          return false;
+        }
         erro = MSG_AUSENTE;
         return true;
       }
       throw e;
     }
-    if (raw === ultimoRaw) return false;
+    cancelarSumiu();
+    if (raw === ultimoRaw && erro !== MSG_SUMIU) return false;
     ultimoRaw = raw;
     try {
       dados = parsear(raw);
@@ -64,6 +93,19 @@ export function createStore(dataDir) {
       console.warn(`[store] ${erro} (mantendo últimos dados válidos)`);
     }
     return true;
+  }
+
+  function cancelarSumiu() {
+    clearTimeout(timerSumiu);
+    timerSumiu = null;
+  }
+
+  function verificarSumiu() {
+    timerSumiu = null;
+    if (fechado) return;
+    if (fs.existsSync(arquivo)) return aoMudarArquivo();
+    erro = MSG_SUMIU;
+    emitir();
   }
 
   function aoMudarArquivo() {
@@ -96,6 +138,14 @@ export function createStore(dataDir) {
     aplicar(opName, args = {}) {
       const op = Object.hasOwn(OPS, opName) ? OPS[opName] : null;
       if (typeof op !== 'function') throw new OpError(`operação desconhecida: ${opName}`);
+      // Edição externa dentro da janela de debounce: adota antes de aplicar para não sobrescrevê-la.
+      try {
+        const raw = fs.readFileSync(arquivo, 'utf8');
+        if (raw !== ultimoRaw) {
+          dados = parsear(raw);
+          ultimoRaw = raw;
+        }
+      } catch { /* ausente ou inválido: segue com os últimos dados válidos */ }
       const { data: novo, resumo } = op(dados, args);
       const texto = JSON.stringify(novo, null, 2) + '\n';
       fs.mkdirSync(dataDir, { recursive: true });
@@ -104,7 +154,12 @@ export function createStore(dataDir) {
       ultimoRaw = texto;
       dados = novo;
       erro = null;
-      fs.appendFileSync(registro, JSON.stringify({ em: localIsoTimestamp(), op: opName, resumo, args }) + '\n');
+      cancelarSumiu();
+      try {
+        fs.appendFileSync(registro, JSON.stringify({ em: localIsoTimestamp(), op: opName, resumo, args }) + '\n');
+      } catch (e) {
+        console.warn('[store] não foi possível gravar o registro:', e.message);
+      }
       emitir();
       return dados;
     },
@@ -114,6 +169,7 @@ export function createStore(dataDir) {
     fechar() {
       fechado = true;
       clearTimeout(timer);
+      cancelarSumiu();
       if (watcher) watcher.close();
       ouvintes.clear();
     },

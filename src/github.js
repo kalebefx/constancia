@@ -17,8 +17,9 @@ export function parseContributions(html, hoje = localDate()) {
   for (const m of html.matchAll(/<tool-tip\b([^>]*)>([^<]*)<\/tool-tip>/g)) {
     const alvo = atributo(m[1], 'for');
     if (!alvo) continue;
-    const n = m[2].match(/^\s*(\d+)\s+contributions?\b/i);
-    qtdPorId.set(alvo, n ? Number(n[1]) : 0);
+    // "N contributions on …" (com separador de milhar opcional: 1,234 / 1.234); null = texto não reconhecido.
+    const n = m[2].match(/^\s*(\d[\d.,]*)\s+contributions?\b/i);
+    qtdPorId.set(alvo, n ? Number(n[1].replace(/[.,]/g, '')) : null);
   }
 
   const dias = [];
@@ -27,8 +28,10 @@ export function parseContributions(html, hoje = localDate()) {
     if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(data)) continue;
     const nivel = Number(atributo(m[1], 'data-level') ?? 0);
     const id = atributo(m[1], 'id');
-    if (!qtdPorId.has(id) && nivel > 0) throw new Error('tooltips de contribuições não reconhecidos');
-    dias.push({ data, nivel: Number.isFinite(nivel) ? nivel : 0, qtd: qtdPorId.get(id) ?? 0 });
+    const qtd = qtdPorId.get(id) ?? null;
+    // Célula colorida precisa de contagem positiva; senão o formato do tooltip mudou.
+    if (nivel > 0 && !(qtd > 0)) throw new Error('tooltips de contribuições não reconhecidos');
+    dias.push({ data, nivel: Number.isFinite(nivel) ? nivel : 0, qtd: qtd ?? 0 });
   }
   if (dias.length === 0) throw new Error('formato de contribuições não reconhecido');
   if (qtdPorId.size === 0) throw new Error('tooltips de contribuições não reconhecidos');

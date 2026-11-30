@@ -69,8 +69,9 @@ test('JSON válido sem versao também é erro', async () => {
   escrever(dir, base);
   const s = createStore(dir);
   try {
-    escrever(dir, { tarefas: [] });
+    escrever(dir, { tarefas: [{ id: 'z', texto: 'nova', data: '2026-11-29', feita: false }] });
     assert.ok(await ate(() => s.erro() !== null));
+    assert.deepEqual(s.get().tarefas, []); // dados anteriores retidos
   } finally { s.fechar(); }
 });
 
@@ -108,5 +109,123 @@ test('arquivo ausente: erro cita npm run seed e get() é estrutura vazia válida
     assert.match(s.erro(), /npm run seed/);
     assert.equal(s.get().versao, 1);
     assert.deepEqual(s.get().tarefas, []);
+  } finally { s.fechar(); }
+});
+
+test('aplicar adota edição externa feita dentro da janela de debounce', () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir);
+  try {
+    escrever(dir, { ...base, tarefas: [{ id: 'ext', texto: 'externa', data: '2026-11-29', feita: false }] });
+    s.aplicar('adicionarTarefa', { texto: 'minha', data: '2026-11-29' });
+    const disco = JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'));
+    assert.deepEqual(disco.tarefas.map((t) => t.texto), ['externa', 'minha']);
+  } finally { s.fechar(); }
+});
+
+test('aplicar não adota arquivo externo inválido (mantém dados e grava por cima)', () => {
+  const dir = tmp();
+  escrever(dir, { ...base, tarefas: [{ id: 'x', texto: 'antiga', data: '2026-11-29', feita: false }] });
+  const s = createStore(dir);
+  try {
+    escrever(dir, '{ quebrado');
+    s.aplicar('adicionarTarefa', { texto: 'nova', data: '2026-11-29' });
+    const disco = JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'));
+    assert.deepEqual(disco.tarefas.map((t) => t.texto), ['antiga', 'nova']);
+  } finally { s.fechar(); }
+});
+
+test('falha ao gravar o registro não impede o evento nem a gravação', () => {
+  const dir = tmp();
+  escrever(dir, base);
+  fs.mkdirSync(path.join(dir, 'registro.jsonl')); // append vai falhar (EISDIR)
+  const s = createStore(dir);
+  const aviso = console.warn;
+  const avisos = [];
+  console.warn = (...a) => avisos.push(a.join(' '));
+  try {
+    let n = 0;
+    s.onChange(() => n++);
+    assert.doesNotThrow(() => s.aplicar('adicionarTarefa', { texto: 'a', data: '2026-11-29' }));
+    assert.equal(n, 1);
+    assert.equal(s.get().tarefas.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8')).tarefas.length, 1);
+    assert.ok(avisos.some((m) => /registro/.test(m)));
+  } finally { console.warn = aviso; s.fechar(); }
+});
+
+test('validação: campos opcionais ausentes ganham padrão', () => {
+  const dir = tmp();
+  escrever(dir, { versao: 1, projetos: [{ id: 'p' }] });
+  const s = createStore(dir);
+  try {
+    assert.equal(s.erro(), null);
+    const d = s.get();
+    assert.deepEqual([d.tarefas, d.recorrentes, d.recorrentesFeitas], [[], [], {}]);
+    assert.deepEqual(d.aparencia, { foto: null, escurecer: 0.45 });
+    assert.equal(d.projetos[0].id, 'p');
+  } finally { s.fechar(); }
+});
+
+test('validação: tipos errados viram erro e mantêm os dados anteriores', async () => {
+  for (const ruim of [
+    { projetos: {} }, { tarefas: 'x' }, { recorrentes: null }, { recorrentesFeitas: [] }, { aparencia: 'escuro' },
+  ]) {
+    const dir = tmp();
+    escrever(dir, { ...base, tarefas: [{ id: 'x', texto: 'antiga', data: '2026-11-29', feita: false }] });
+    const s = createStore(dir);
+    try {
+      escrever(dir, { ...base, ...ruim });
+      assert.ok(await ate(() => s.erro() !== null), JSON.stringify(ruim));
+      assert.equal(s.get().tarefas[0].texto, 'antiga');
+    } finally { s.fechar(); }
+  }
+});
+
+test('arquivo apagado depois do início: após a carência vira erro; voltar limpa', async () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir);
+  try {
+    let n = 0;
+    s.onChange(() => n++);
+    fs.rmSync(path.join(dir, 'dados.json'));
+    await new Promise((r) => setTimeout(r, 900));
+    assert.equal(s.erro(), null, 'ainda dentro da carência');
+    assert.ok(await ate(() => s.erro() !== null, 3000), 'erro após a carência');
+    assert.match(s.erro(), /dados\.json sumiu/);
+    assert.ok(n >= 1);
+    assert.equal(s.get().versao, 1);
+    const antes = n;
+    escrever(dir, base); // mesmo conteúdo de antes
+    assert.ok(await ate(() => s.erro() === null, 2000), 'erro some quando o arquivo volta');
+    assert.ok(n > antes);
+  } finally { s.fechar(); }
+});
+
+test('arquivo apagado: aplicar recria o arquivo e limpa o erro', async () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir);
+  try {
+    fs.rmSync(path.join(dir, 'dados.json'));
+    assert.ok(await ate(() => s.erro() !== null, 3000));
+    s.aplicar('adicionarTarefa', { texto: 'a', data: '2026-11-29' });
+    assert.equal(s.erro(), null);
+    assert.ok(fs.existsSync(path.join(dir, 'dados.json')));
+  } finally { s.fechar(); }
+});
+
+test('apagar e recriar rápido (rename atômico) não gera erro', async () => {
+  const dir = tmp();
+  escrever(dir, base);
+  const s = createStore(dir);
+  try {
+    fs.rmSync(path.join(dir, 'dados.json'));
+    await new Promise((r) => setTimeout(r, 300));
+    escrever(dir, base);
+    await new Promise((r) => setTimeout(r, 1800));
+    assert.equal(s.erro(), null);
   } finally { s.fechar(); }
 });
