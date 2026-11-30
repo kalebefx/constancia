@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 
 export class DocError extends Error {
   constructor(mensagem) {
@@ -7,6 +8,9 @@ export class DocError extends Error {
     this.name = 'DocError';
   }
 }
+
+// Nomes de dispositivo do Windows (com ou sem extensão) não podem ser arquivos.
+const RESERVADOS = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 function resolverCaminho(root, caminho) {
   if (typeof caminho !== 'string' || caminho === '' || caminho.includes('\0')) {
@@ -20,6 +24,9 @@ function resolverCaminho(root, caminho) {
     if (p === '' || p === '.' || p === '..' || p.startsWith('.')) {
       throw new DocError('Caminho inválido.');
     }
+    if (/[:<>"|?*]/.test(p) || RESERVADOS.test(p)) {
+      throw new DocError('Nome de arquivo não permitido.');
+    }
   }
   if (!partes[partes.length - 1].toLowerCase().endsWith('.md')) {
     throw new DocError('Só arquivos .md são permitidos.');
@@ -30,7 +37,25 @@ function resolverCaminho(root, caminho) {
   if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
     throw new DocError('Caminho fora da pasta de documentos.');
   }
-  return resolvido;
+  return { abs: resolvido, rootAbs };
+}
+
+// Resolve links simbólicos/junções e garante que o destino real segue dentro da raiz real.
+function realDentro(rootAbs, abs) {
+  let rootReal;
+  let real;
+  try {
+    rootReal = fs.realpathSync(rootAbs);
+    real = fs.realpathSync(abs);
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') throw new DocError('Documento não encontrado.');
+    throw new DocError('Não foi possível acessar o documento.');
+  }
+  const rel = path.relative(rootReal, real);
+  if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new DocError('Caminho fora da pasta de documentos.');
+  }
+  return real;
 }
 
 export function listarDocs(root) {
@@ -50,21 +75,28 @@ export function listarDocs(root) {
 }
 
 export function lerDoc(root, caminho) {
-  const abs = resolverCaminho(root, caminho);
+  const { abs, rootAbs } = resolverCaminho(root, caminho);
+  const real = realDentro(rootAbs, abs);
   try {
-    return fs.readFileSync(abs, 'utf8');
-  } catch {
-    throw new DocError('Documento não encontrado.');
+    return fs.readFileSync(real, 'utf8');
+  } catch (e) {
+    if (e.code === 'ENOENT') throw new DocError('Documento não encontrado.');
+    throw new DocError('Não foi possível ler o documento.');
   }
 }
 
 export function salvarDoc(root, caminho, texto) {
-  const abs = resolverCaminho(root, caminho);
+  const { abs, rootAbs } = resolverCaminho(root, caminho);
   if (typeof texto !== 'string') throw new DocError('Texto inválido.');
-  if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-    throw new DocError('Documento não encontrado.');
+  const real = realDentro(rootAbs, abs);
+  if (!fs.statSync(real).isFile()) throw new DocError('Documento não encontrado.');
+  const tmp = path.join(path.dirname(real), `.${path.basename(real)}.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  let trocado = false;
+  try {
+    fs.writeFileSync(tmp, texto, 'utf8');
+    fs.renameSync(tmp, real);
+    trocado = true;
+  } finally {
+    if (!trocado) fs.rmSync(tmp, { force: true });
   }
-  const tmp = `${abs}.tmp`;
-  fs.writeFileSync(tmp, texto, 'utf8');
-  fs.renameSync(tmp, abs);
 }

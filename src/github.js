@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { localDate, addDays } from './dates.js';
 
 const TRES_HORAS = 3 * 60 * 60 * 1000;
+const TIMEOUT_MS = 20_000;
 
 function atributo(tag, nome) {
   const m = tag.match(new RegExp(`\\s${nome}="([^"]*)"`));
@@ -54,6 +55,8 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
   let timer = null;
   let emVoo = null;
   let falhando = false;
+  let cacheFalhando = false;
+  const ouvintesQuebrados = new WeakSet();
   const ouvintes = [];
 
   function carregarCache() {
@@ -68,14 +71,16 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
       const tmp = `${cacheFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(dados));
       fs.renameSync(tmp, cacheFile);
+      cacheFalhando = false;
     } catch (e) {
-      log(`github: não foi possível gravar o cache (${e.message})`);
+      if (!cacheFalhando) log(`github: não foi possível gravar o cache (${e.message})`);
+      cacheFalhando = true;
     }
   }
 
   async function buscar() {
     try {
-      const r = await fetchFn(`https://github.com/users/${encodeURIComponent(user)}/contributions`);
+      const r = await fetchFn(`https://github.com/users/${encodeURIComponent(user)}/contributions`, { signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const novo = parseContributions(await r.text());
       dados = novo;
@@ -87,22 +92,30 @@ export function createGithub({ user, cacheFile, intervaloMs = TRES_HORAS, fetchF
       return;
     }
     for (const cb of ouvintes) {
-      try { cb(dados); } catch { /* ouvinte não derruba a atualização */ }
+      try {
+        cb(dados);
+      } catch (e) {
+        // Ouvinte não derruba a atualização; loga uma vez por ouvinte.
+        if (!ouvintesQuebrados.has(cb)) log(`github: ouvinte de atualização falhou (${e.message})`);
+        ouvintesQuebrados.add(cb);
+      }
     }
+  }
+
+  function atualizar() {
+    emVoo ??= buscar().finally(() => { emVoo = null; });
+    return emVoo;
   }
 
   return {
     get: () => dados,
-    atualizar() {
-      emVoo ??= buscar().finally(() => { emVoo = null; });
-      return emVoo;
-    },
+    atualizar,
     onAtualizado(cb) { ouvintes.push(cb); },
     iniciar() {
       carregarCache();
-      this.atualizar();
+      atualizar();
       if (!timer) {
-        timer = setInterval(() => this.atualizar(), intervaloMs);
+        timer = setInterval(atualizar, intervaloMs);
         timer.unref?.();
       }
     },

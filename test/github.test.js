@@ -136,3 +136,71 @@ test('atualizar: tooltip reescrito mantém o cache anterior', async () => {
   assert.equal(g.get().total, 15);
   assert.equal(logs.length, 1);
 });
+
+test('fetch recebe um signal de timeout (fetchFn injetável continua funcionando)', async () => {
+  let signal;
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), fetchFn: async (_url, opts) => { signal = opts?.signal; return resp(html); }, log: () => {} });
+  await g.atualizar();
+  assert.ok(signal instanceof AbortSignal);
+  assert.equal(g.get().total, 15);
+});
+
+test('fetch abortado por timeout mantém cache e loga uma vez', async () => {
+  const logs = [];
+  const fetchFn = (_url, { signal }) => new Promise((_, rej) => { if (signal.aborted) rej(new Error('timeout')); else signal.addEventListener('abort', () => rej(new Error('timeout'))); });
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), fetchFn, log: (m) => logs.push(m) });
+  const orig = AbortSignal.timeout;
+  AbortSignal.timeout = () => AbortSignal.abort();
+  try {
+    await g.atualizar();
+    await g.atualizar();
+  } finally {
+    AbortSignal.timeout = orig;
+  }
+  assert.equal(g.get(), null);
+  assert.equal(logs.length, 1);
+});
+
+test('falha ao gravar cache é logada uma vez por sequência de falhas', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gh-'));
+  const cacheFile = path.join(dir, 'inexistente', 'cache.json'); // pasta não existe => gravação falha
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile, fetchFn: async () => resp(html), log: (m) => logs.push(m) });
+  await g.atualizar();
+  await g.atualizar();
+  await g.atualizar();
+  assert.equal(g.get().total, 15); // dados em memória seguem atualizados
+  assert.equal(logs.filter((m) => m.includes('cache')).length, 1);
+  fs.mkdirSync(path.dirname(cacheFile));
+  await g.atualizar(); // sucesso zera a sequência
+  assert.ok(fs.existsSync(cacheFile));
+  fs.rmSync(cacheFile);
+  fs.rmSync(path.dirname(cacheFile), { recursive: true });
+  await g.atualizar();
+  assert.equal(logs.filter((m) => m.includes('cache')).length, 2);
+});
+
+test('iniciar funciona destacado de this', async () => {
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), intervaloMs: 10_000, fetchFn: async () => resp(html), log: () => {} });
+  const { iniciar, parar } = g;
+  let n = 0;
+  g.onAtualizado(() => n++);
+  iniciar();
+  await g.atualizar();
+  parar();
+  assert.equal(g.get().total, 15);
+  assert.ok(n >= 1);
+});
+
+test('ouvinte que lança é logado uma vez e não impede os demais', async () => {
+  const logs = [];
+  const g = createGithub({ user: 'x', cacheFile: tmpCache(), fetchFn: async () => resp(html), log: (m) => logs.push(m) });
+  let chamado = 0;
+  g.onAtualizado(() => { throw new Error('ouvinte quebrado'); });
+  g.onAtualizado(() => chamado++);
+  await g.atualizar();
+  await g.atualizar();
+  assert.equal(chamado, 2);
+  const avisos = logs.filter((m) => m.includes('ouvinte quebrado'));
+  assert.equal(avisos.length, 1);
+});
