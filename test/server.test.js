@@ -64,7 +64,7 @@ test('marcarTarefa muda /api/dados; op desconhecida 400; JSON inválido 400', as
   const ruim = await post('/api/op/nada', {});
   assert.equal(ruim.status, 400);
   assert.ok((await ruim.json()).erro);
-  const inv = await fetch(base + '/api/op/marcarTarefa', { method: 'POST', body: '{nope' });
+  const inv = await fetch(base + '/api/op/marcarTarefa', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{nope' });
   assert.equal(inv.status, 400);
 });
 
@@ -150,4 +150,25 @@ test('/api/inicio devolve resumoInicio', async () => {
   const antes = r.tarefasHoje.total;
   assert.equal((await post('/api/op/adicionarTarefa', { texto: 'inicio', data: localDate() })).status, 200);
   assert.equal((await json(await fetch(base + '/api/inicio'))).tarefasHoje.total, antes + 1);
+});
+
+test('segurança: text/plain 415, Host 403, Origin 403, mesma origem ok, URL ruim 400', async () => {
+  const tp = await fetch(base + '/api/op/adicionarTarefa', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{}' });
+  assert.equal(tp.status, 415);
+  const porta = new URL(base).port;
+  const bruto = (opts) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port: porta, ...opts }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(opts.corpo);
+  });
+  assert.equal(await bruto({ path: '/api/dados', headers: { Host: 'evil.example.com' } }), 403);
+  assert.equal(await bruto({ path: '/api/dados', headers: { Host: `localhost:${porta}` } }), 200);
+  const op = { method: 'POST', path: '/api/op/adicionarTarefa', corpo: JSON.stringify({ texto: 'o', data: localDate() }) };
+  assert.equal(await bruto({ ...op, headers: { Host: `127.0.0.1:${porta}`, 'Content-Type': 'application/json', Origin: 'https://evil.example.com' } }), 403);
+  assert.equal(await bruto({ ...op, headers: { Host: `127.0.0.1:${porta}`, 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${porta}` } }), 200);
+  assert.equal((await fetch(base + '/painel/%E0%A4%A')).status, 400);
+  assert.equal((await fetch(base + '/api/op/%E0%A4%A', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 400);
 });

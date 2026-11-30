@@ -68,6 +68,8 @@ function lerCorpo(req, limite) {
 }
 
 async function lerJson(req) {
+  const tipo = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (tipo !== 'application/json') throw new HttpErro(415, 'Content-Type deve ser application/json.');
   const buf = await lerCorpo(req, LIMITE_JSON);
   if (buf.length === 0) return {};
   try {
@@ -147,12 +149,12 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     if (buf.length === 0) throw new HttpErro(400, 'Imagem vazia.');
     const pasta = path.join(dataDir, 'wallpaper');
     fs.mkdirSync(pasta, { recursive: true });
-    for (const e of Object.values(EXT_FOTO)) {
-      if (e !== ext) fs.rmSync(path.join(pasta, `fundo.${e}`), { force: true });
-    }
     const destino = path.join(pasta, `fundo.${ext}`);
     fs.writeFileSync(`${destino}.tmp`, buf);
     fs.renameSync(`${destino}.tmp`, destino);
+    for (const e of Object.values(EXT_FOTO)) {
+      if (e !== ext) fs.rmSync(path.join(pasta, `fundo.${e}`), { force: true });
+    }
     const dados = store.aplicar('definirAparencia', { foto: `fundo.${ext}` });
     enviarJson(res, 200, { dados });
   }
@@ -195,7 +197,8 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
       });
     }
     if (metodo === 'POST' && pathname.startsWith('/api/op/')) {
-      const nome = decodeURIComponent(pathname.slice('/api/op/'.length));
+      let nome;
+      try { nome = decodeURIComponent(pathname.slice('/api/op/'.length)); } catch { throw new HttpErro(400, 'Caminho inválido.'); }
       const args = await lerJson(req);
       const dados = store.aplicar(nome, args && typeof args === 'object' ? args : {});
       return enviarJson(res, 200, { dados });
@@ -224,7 +227,19 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
 
   const server = http.createServer(async (req, res) => {
     try {
-      await rotear(req, res, new URL(req.url, 'http://127.0.0.1'));
+      const porta = server.address().port;
+      const hostOk = [`127.0.0.1:${porta}`, `localhost:${porta}`];
+      if (!hostOk.includes(String(req.headers.host || '').toLowerCase())) {
+        throw new HttpErro(403, 'Host não permitido.');
+      }
+      const origem = req.headers.origin;
+      if (req.method !== 'GET' && req.method !== 'HEAD' && origem !== undefined
+        && !hostOk.some((h) => origem === `http://${h}`)) {
+        throw new HttpErro(403, 'Origem não permitida.');
+      }
+      let url;
+      try { url = new URL(req.url, 'http://127.0.0.1'); } catch { throw new HttpErro(400, 'URL inválida.'); }
+      await rotear(req, res, url);
     } catch (e) {
       const status = e instanceof HttpErro ? e.status
         : (e instanceof OpError || e instanceof DocError) ? 400 : 500;
