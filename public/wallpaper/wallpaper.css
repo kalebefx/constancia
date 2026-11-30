@@ -101,16 +101,16 @@ body {
 /* ---------- canto superior direito: projetos ---------- */
 .projects {
   position: absolute; top: var(--edge); right: var(--edge);
-  width: 17vw; display: flex; flex-direction: column; gap: 1.15vw;
+  width: 14.5vw; display: flex; flex-direction: column; gap: .95vw;
 }
 .proj .row { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw }
 .proj .name {
-  font-family: var(--sans-regular); font-size: max(12px, .85vw); font-weight: 400;
+  font-family: var(--sans-regular); font-size: max(11px, .74vw); font-weight: 400;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.proj .val { font-family: var(--mono); font-size: max(11px, .72vw); color: var(--muted); white-space: nowrap }
+.proj .val { font-family: var(--mono); font-size: max(10px, .62vw); color: var(--muted); white-space: nowrap }
 .proj .val.wait { color: var(--warn) }
-.proj .line { margin-top: .45vw; height: 2px; background: rgba(148,163,184,.14); border-radius: 2px }
+.proj .line { margin-top: .38vw; height: 2px; background: rgba(148,163,184,.14); border-radius: 2px }
 .proj .line b { display: block; height: 100%; background: var(--accent); border-radius: 2px }
 .proj .line b.wait { background: var(--warn) }
 
@@ -118,14 +118,14 @@ body {
 /* nunca menos que 64px do fundo, para não ficar sob a barra de tarefas em 1366×768 */
 .deadlines {
   position: absolute; bottom: max(var(--edge), 64px); right: var(--edge);
-  width: 17vw; display: flex; flex-direction: column; gap: .75vw;
+  width: 14.5vw; display: flex; flex-direction: column; gap: .6vw;
 }
 .dl { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw }
 .dl .what {
-  font-family: var(--sans-regular); font-size: max(12px, .85vw);
+  font-family: var(--sans-regular); font-size: max(11px, .74vw);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.dl .when { font-family: var(--mono); font-size: max(11px, .72vw); color: var(--muted); white-space: nowrap }
+.dl .when { font-family: var(--mono); font-size: max(10px, .62vw); color: var(--muted); white-space: nowrap }
 .dl .when em { font-style: normal; color: var(--fg); font-weight: 500 }
 .dl.soon .when em { color: var(--warn) }
 .dl.now .when em, .dl.late .when em { color: var(--hot) }
@@ -142,3 +142,6 @@ body {
 
 /* página oculta (Lively pausado, app em tela cheia): nada anima */
 .oculto .gh-area::before, .oculto .clock .sep { animation-play-state: paused }
+
+/* rótulos dos cantos um pouco menores que o da constância */
+.projects .label, .deadlines .label { font-size: max(9px, .54vw) }
