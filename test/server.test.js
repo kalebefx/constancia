@@ -89,23 +89,93 @@ test('docs: traversal 400, leitura, gravação 204', async () => {
   assert.ok(lista.some((d) => d.caminho === 'nota.md'));
 });
 
-test('foto: salva, aplica op, /fundo serve; tipo inválido 415; >15MB 413', async () => {
+const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+const enviarFoto = (bytes, tipo = 'image/png') => fetch(base + '/api/foto', { method: 'POST', headers: { 'Content-Type': tipo }, body: bytes });
+const apar = async () => (await json(await fetch(base + '/api/dados'))).dados.aparencia;
+
+test('foto: adiciona à galeria, seleciona, /fundo serve; tipo inválido 415; >15MB 413', async () => {
   assert.equal((await fetch(base + '/fundo')).status, 404);
   const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-  const r = await fetch(base + '/api/foto', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: bytes });
+  const r = await enviarFoto(bytes, 'image/jpeg');
   assert.equal(r.status, 200);
-  assert.ok(fs.existsSync(path.join(dir, 'wallpaper', 'fundo.jpg')));
-  const d = (await json(await fetch(base + '/api/dados'))).dados;
-  assert.equal(d.aparencia.foto, 'fundo.jpg');
+  const a = await apar();
+  assert.equal(a.fotos.length, 1);
+  assert.match(a.fotos[0], /^fundo-[0-9a-f]{8}\.jpg$/);
+  assert.equal(a.foto, a.fotos[0]);
+  assert.ok(fs.existsSync(path.join(dir, 'wallpaper', a.foto)));
+  assert.equal(fs.readdirSync(path.join(dir, 'wallpaper')).some((n) => n.endsWith('.tmp')), false);
   const f = await fetch(base + '/fundo');
   assert.equal(f.status, 200);
   assert.equal(f.headers.get('content-type'), 'image/jpeg');
+  assert.equal(f.headers.get('cache-control'), 'no-store');
   const ruim = await fetch(base + '/api/foto', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'x' });
   assert.equal(ruim.status, 415);
-  const grande = await fetch(base + '/api/foto', {
-    method: 'POST', headers: { 'Content-Type': 'image/png' }, body: Buffer.alloc(15 * 1024 * 1024 + 1),
-  });
+  const grande = await enviarFoto(Buffer.alloc(15 * 1024 * 1024 + 1));
   assert.equal(grande.status, 413);
+  assert.equal((await apar()).fotos.length, 1);
+});
+
+test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e proteções', async () => {
+  const antes = (await apar()).fotos.length;
+  await enviarFoto(PNG);
+  await enviarFoto(PNG, 'image/png');
+  let a = await apar();
+  assert.equal(a.fotos.length, antes + 2);
+  assert.equal(a.foto, a.fotos.at(-1)); // a nova fica selecionada
+  const [primeira, , ultima] = a.fotos.slice(-3);
+  // nenhuma foto antiga foi apagada
+  for (const n of a.fotos) assert.ok(fs.existsSync(path.join(dir, 'wallpaper', n)));
+  // miniatura por nome: cacheável; nome fora da galeria / com caminho -> 404
+  const m = await fetch(base + '/fundo/' + primeira);
+  assert.equal(m.status, 200);
+  assert.notEqual(m.headers.get('cache-control'), 'no-store');
+  assert.equal((await fetch(base + '/fundo/nao-existe.png')).status, 404);
+  assert.equal((await fetch(base + '/fundo/..%2Fdados.json')).status, 404);
+  assert.equal((await fetch(base + '/fundo/%2e%2e%5cdados.json')).status, 404);
+  // seleciona por op
+  let o = await post('/api/op/definirAparencia', { foto: primeira });
+  assert.equal(o.status, 200);
+  assert.equal((await apar()).foto, primeira);
+  assert.equal((await post('/api/op/definirAparencia', { foto: 'fundo-ffffffff.png' })).status, 400);
+  // troca horária: /api/wallpaper reporta fotoAtual da galeria e /fundo serve essa foto
+  o = await post('/api/op/definirAparencia', { troca: 'horaria' });
+  assert.equal(o.status, 200);
+  const w = await json(await fetch(base + '/api/wallpaper'));
+  assert.ok(a.fotos.includes(w.aparencia.fotoAtual));
+  assert.equal(w.aparencia.troca, 'horaria');
+  const f = await fetch(base + '/fundo');
+  assert.equal(f.status, 200);
+  assert.deepEqual(Buffer.from(await f.arrayBuffer()), fs.readFileSync(path.join(dir, 'wallpaper', w.aparencia.fotoAtual)));
+  await post('/api/op/definirAparencia', { troca: 'desligada' });
+  // DELETE: protegido como as demais rotas de escrita
+  const del = (nome, h = {}) => fetch(base + '/api/foto?nome=' + encodeURIComponent(nome), { method: 'DELETE', headers: h });
+  assert.equal((await del(primeira, { Origin: 'http://evil.example' })).status, 403);
+  assert.equal((await del('../dados.json')).status, 400);
+  assert.equal((await del('nao-existe.png')).status, 400);
+  assert.equal((await fetch(base + '/api/foto', { method: 'DELETE' })).status, 400);
+  assert.ok(fs.existsSync(path.join(dir, 'wallpaper', primeira)));
+  assert.ok(fs.existsSync(path.join(dir, 'dados.json')));
+  // remove a selecionada (primeira): passa para a próxima da lista
+  const lista = (await apar()).fotos;
+  const idx = lista.indexOf(primeira);
+  assert.equal((await del(primeira)).status, 200);
+  a = await apar();
+  assert.equal(a.fotos.includes(primeira), false);
+  assert.equal(fs.existsSync(path.join(dir, 'wallpaper', primeira)), false);
+  assert.equal(a.foto, lista[idx + 1] ?? lista[idx - 1]);
+  assert.ok(a.fotos.includes(ultima));
+});
+
+test('galeria: limite de 30 fotos devolve 409', async () => {
+  let a = await apar();
+  let guarda = 0;
+  while (a.fotos.length < 30 && guarda++ < 40) { await enviarFoto(PNG); a = await apar(); }
+  assert.equal(a.fotos.length, 30);
+  const r = await enviarFoto(PNG);
+  assert.equal(r.status, 409);
+  assert.match((await json(r)).erro, /30/);
+  assert.equal((await apar()).fotos.length, 30);
+  assert.equal(fs.readdirSync(path.join(dir, 'wallpaper')).length, 30);
 });
 
 test('SSE envia retry e "mudou" após uma operação', async () => {

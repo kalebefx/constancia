@@ -163,7 +163,7 @@ test('validação: campos opcionais ausentes ganham padrão', () => {
     assert.equal(s.erro(), null);
     const d = s.get();
     assert.deepEqual([d.tarefas, d.recorrentes, d.recorrentesFeitas], [[], [], {}]);
-    assert.deepEqual(d.aparencia, { foto: null, escurecer: 0.45 });
+    assert.deepEqual(d.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' });
     assert.equal(d.projetos[0].id, 'p');
   } finally { s.fechar(); }
 });
@@ -244,5 +244,14 @@ test('edição externa adotada em aplicar é emitida mesmo se a op falhar, e lim
     assert.equal(s.erro(), null);
     assert.equal(ultimo?.tarefas[0].texto, 'consertada');
     assert.equal(s.get().tarefas[0].texto, 'consertada');
+  } finally { s.fechar(); }
+});
+
+test('aparencia legada (só foto) vira galeria de um item', () => {
+  const dir = tmp();
+  escrever(dir, { versao: 1, aparencia: { foto: 'fundo.jpg', escurecer: 0.3 } });
+  const s = createStore(dir);
+  try {
+    assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada' });
   } finally { s.fechar(); }
 });

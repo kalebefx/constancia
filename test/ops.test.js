@@ -1,7 +1,7 @@
 process.env.TZ = 'America/Sao_Paulo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper, resumoInicio } from '../src/ops.js';
+import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper, resumoInicio, fotoAtual, normalizarAparencia } from '../src/ops.js';
 
 const HOJE = '2026-11-29';
 
@@ -65,7 +65,7 @@ test('visaoWallpaper: filtra projetos e marca aguardando', () => {
   assert.equal(v.projetos[0].aguardando, false);
   assert.equal(v.projetos[1].aguardando, true);
   assert.equal(v.projetos[0].pct, 10);
-  assert.deepEqual(v.aparencia, { foto: null, escurecer: 0.45 });
+  assert.deepEqual(v.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', fotoAtual: null });
 });
 
 test('visaoWallpaper: prazos de etapas e projetos, níveis, ordem', () => {
@@ -183,7 +183,105 @@ test('OPS.definirAparencia', () => {
   assert.equal(o.data.aparencia.escurecer, 0.7);
   assert.equal(o.data.aparencia.foto, null);
   assert.throws(() => OPS.definirAparencia(d, { escurecer: 2 }), OpError);
-  assert.equal(OPS.definirAparencia(d, { foto: 'foto.jpg' }).data.aparencia.foto, 'foto.jpg');
+  assert.throws(() => OPS.definirAparencia(d, { foto: 'foto.jpg' }), OpError); // fora da galeria
+});
+
+// ---------- Task 8b-1: galeria ----------
+
+const FA = 'fundo-a1b2c3d4.jpg';
+const FB = 'fundo-e5f6a7b8.png';
+const FC = 'fundo-00112233.webp';
+
+test('normalizarAparencia: legado só com foto vira galeria de um item', () => {
+  assert.deepEqual(normalizarAparencia({ foto: 'fundo.jpg', escurecer: 0.3 }),
+    { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada' });
+  assert.deepEqual(normalizarAparencia(undefined), { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' });
+  const n = normalizarAparencia({ fotos: [FA, 7, FA, '../x.jpg', FB], foto: 'nada.jpg', troca: 'xyz' });
+  assert.deepEqual(n.fotos, [FA, FB]);
+  assert.equal(n.foto, null);
+  assert.equal(n.troca, 'desligada');
+});
+
+test('OPS.definirAparencia: foto da galeria, troca (enum) e erros', () => {
+  const d = { ...base(), aparencia: { fotos: [FA, FB], foto: FA, escurecer: 0.45, troca: 'desligada' } };
+  assert.equal(OPS.definirAparencia(d, { foto: FB }).data.aparencia.foto, FB);
+  assert.equal(OPS.definirAparencia(d, { foto: null }).data.aparencia.foto, null);
+  assert.equal(OPS.definirAparencia(d, { troca: 'horaria' }).data.aparencia.troca, 'horaria');
+  assert.equal(OPS.definirAparencia(d, { troca: 'diaria', escurecer: 0.2 }).data.aparencia.escurecer, 0.2);
+  assert.throws(() => OPS.definirAparencia(d, { foto: FC }), OpError);
+  assert.throws(() => OPS.definirAparencia(d, { troca: 'semanal' }), OpError);
+  assert.throws(() => OPS.definirAparencia(d, {}), OpError);
+  // dados legados (sem fotos) continuam editáveis
+  const legado = { ...base(), aparencia: { foto: 'fundo.jpg', escurecer: 0.45 } };
+  assert.equal(OPS.definirAparencia(legado, { troca: 'diaria' }).data.aparencia.fotos[0], 'fundo.jpg');
+});
+
+test('OPS.adicionarFoto / removerFoto', () => {
+  let d = { ...base(), aparencia: { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' } };
+  d = OPS.adicionarFoto(d, { nome: FA }).data;
+  d = OPS.adicionarFoto(d, { nome: FB }).data;
+  assert.deepEqual(d.aparencia.fotos, [FA, FB]);
+  assert.equal(d.aparencia.foto, FB); // a nova fica selecionada
+  assert.throws(() => OPS.adicionarFoto(d, { nome: FB }), OpError); // duplicada
+  assert.throws(() => OPS.adicionarFoto(d, { nome: '../x.jpg' }), OpError);
+  assert.throws(() => OPS.adicionarFoto(d, { nome: 'qualquer.jpg' }), OpError);
+  d = OPS.adicionarFoto(d, { nome: FC }).data;
+  d = OPS.definirAparencia(d, { foto: FB }).data;
+  // remove a selecionada: seleciona a que ocupa o lugar dela
+  let r = OPS.removerFoto(d, { nome: FB }).data;
+  assert.deepEqual(r.aparencia.fotos, [FA, FC]);
+  assert.equal(r.aparencia.foto, FC);
+  // remove a última selecionada: seleciona a anterior
+  r = OPS.removerFoto(r, { nome: FC }).data;
+  assert.equal(r.aparencia.foto, FA);
+  r = OPS.removerFoto(r, { nome: FA }).data;
+  assert.deepEqual(r.aparencia.fotos, []);
+  assert.equal(r.aparencia.foto, null);
+  // remove não selecionada: seleção intacta
+  assert.equal(OPS.removerFoto(d, { nome: FA }).data.aparencia.foto, FB);
+  assert.throws(() => OPS.removerFoto(d, { nome: 'nao-existe.jpg' }), OpError);
+});
+
+test('OPS.adicionarFoto: limite de 30 fotos', () => {
+  const nomes = Array.from({ length: 30 }, (_, i) => `fundo-${i.toString(16).padStart(8, '0')}.jpg`);
+  const d = { ...base(), aparencia: { fotos: nomes, foto: nomes[0], escurecer: 0.45, troca: 'desligada' } };
+  assert.throws(() => OPS.adicionarFoto(d, { nome: FA }), /30/);
+});
+
+test('fotoAtual: desligada, diaria, horaria e galeria vazia', () => {
+  const ap = (troca, foto = FA) => ({ fotos: [FA, FB, FC], foto, escurecer: 0.45, troca });
+  const dia = (iso) => new Date(`${iso}T12:00:00`); // local
+  assert.equal(fotoAtual(ap('desligada', FB), dia('2026-03-05')), FB);
+  assert.equal(fotoAtual(ap('desligada', null), dia('2026-03-05')), null);
+  assert.equal(fotoAtual({ fotos: [], foto: null, troca: 'horaria' }, dia('2026-03-05')), null);
+  // diaria: dia do ano (1 = 1º de janeiro) % n
+  assert.equal(fotoAtual(ap('diaria'), dia('2026-01-01')), [FA, FB, FC][1 % 3]);
+  assert.equal(fotoAtual(ap('diaria'), dia('2026-01-02')), [FA, FB, FC][2 % 3]);
+  assert.equal(fotoAtual(ap('diaria'), dia('2026-01-03')), [FA, FB, FC][3 % 3]);
+  assert.equal(fotoAtual(ap('diaria'), dia('2026-12-31')), [FA, FB, FC][365 % 3]);
+  // mesmo dia, horas diferentes: igual
+  assert.equal(fotoAtual(ap('diaria'), new Date(2026, 0, 2, 0, 5)), fotoAtual(ap('diaria'), new Date(2026, 0, 2, 23, 55)));
+  // horaria: (diasDesdeEpoch*24 + hora local) % n, usando a data/hora locais
+  const h = (y, m, d2, hh) => {
+    const dias = Date.UTC(y, m, d2) / 86400000;
+    return [FA, FB, FC][(dias * 24 + hh) % 3];
+  };
+  assert.equal(fotoAtual(ap('horaria'), new Date(2026, 2, 5, 0, 30)), h(2026, 2, 5, 0));
+  assert.equal(fotoAtual(ap('horaria'), new Date(2026, 2, 5, 14, 59)), h(2026, 2, 5, 14));
+  assert.equal(fotoAtual(ap('horaria'), new Date(2026, 2, 5, 15, 0)), h(2026, 2, 5, 15));
+  assert.notEqual(fotoAtual(ap('horaria'), new Date(2026, 2, 5, 14, 0)), fotoAtual(ap('horaria'), new Date(2026, 2, 5, 15, 0)));
+  // uma galeria de um item nunca muda
+  assert.equal(fotoAtual({ fotos: [FA], foto: FA, troca: 'horaria' }, new Date(2026, 5, 5, 9)), FA);
+});
+
+test('visaoWallpaper: aparencia traz fotoAtual (usa a troca)', () => {
+  const d = { ...base(), aparencia: { fotos: [FA, FB], foto: FA, escurecer: 0.45, troca: 'diaria' } };
+  const v = visaoWallpaper(d, HOJE, new Date(2026, 0, 2, 10));
+  assert.equal(v.aparencia.fotoAtual, FA); // dia 2 % 2 = 0
+  assert.equal(visaoWallpaper(d, HOJE, new Date(2026, 0, 1, 10)).aparencia.fotoAtual, FB);
+  // legado
+  const v2 = visaoWallpaper({ ...base(), aparencia: { foto: 'fundo.jpg', escurecer: 0.45 } }, HOJE);
+  assert.equal(v2.aparencia.fotoAtual, 'fundo.jpg');
 });
 
 // ---------- Task 6b ----------

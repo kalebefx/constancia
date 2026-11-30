@@ -9,6 +9,7 @@ const SEMANAS = 53;
 const PASSO_RELOGIO = 15_000;
 const FADE_MS = 260;
 const CROSSFADE_MS = 600;
+const CHECAGEM_FOTO_MS = 5 * 60_000; // troca horária/diária muda sem mexer nos dados
 const ESPERA_MIN = 1_000;
 const ESPERA_MAX = 30_000;
 
@@ -342,8 +343,12 @@ function conectar() {
 // a primeira carga vem do `open` do SSE (e de novo a cada reconexão)
 tick();
 conectar();
+// A troca automática de fotos acontece só com o passar do tempo (sem aviso do servidor):
+// a cada 5 min rebusca o JSON (barato) e, se `fotoAtual` mudou, o crossfade roda.
+// A imagem só é baixada quando o nome muda; oculto = não busca.
+setInterval(() => { if (!document.hidden) carregar(); }, CHECAGEM_FOTO_MS);
 document.addEventListener('visibilitychange', () => {
   // oculto: pausa o brilho e o piscar (CSS); visível: o relógio acerta na hora
   document.documentElement.classList.toggle('oculto', document.hidden);
-  if (!document.hidden) tick();
+  if (!document.hidden) { tick(); carregar(); }
 });

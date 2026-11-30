@@ -2,10 +2,11 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from './config.js';
 import { localDate, addDays, localIsoTimestamp } from './dates.js';
-import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio } from './ops.js';
+import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio, normalizarAparencia, fotoAtual, nomeDeFotoValido, MAX_FOTOS } from './ops.js';
 import { createStore } from './store.js';
 import { createGithub } from './github.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
@@ -79,12 +80,12 @@ async function lerJson(req) {
   }
 }
 
-function servirArquivo(res, abs) {
+function servirArquivo(res, abs, cache = 'no-cache') {
   let st;
   try { st = fs.statSync(abs); } catch { st = null; }
   if (!st || !st.isFile()) return enviarJson(res, 404, { erro: 'Não encontrado.' });
   const tipo = TIPOS[path.extname(abs).toLowerCase()] || 'application/octet-stream';
-  res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+  res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': st.size, 'Cache-Control': cache });
   fs.createReadStream(abs).on('error', () => res.destroy()).pipe(res);
 }
 
@@ -147,15 +148,36 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     if (!ext) throw new HttpErro(415, 'Envie uma imagem JPEG, PNG ou WebP.');
     const buf = await lerCorpo(req, LIMITE_FOTO);
     if (buf.length === 0) throw new HttpErro(400, 'Imagem vazia.');
+    if (normalizarAparencia(store.get().aparencia).fotos.length >= MAX_FOTOS) {
+      throw new HttpErro(409, `A galeria já tem o máximo de ${MAX_FOTOS} fotos. Remova alguma antes de adicionar outra.`);
+    }
     const pasta = path.join(dataDir, 'wallpaper');
     fs.mkdirSync(pasta, { recursive: true });
-    const destino = path.join(pasta, `fundo.${ext}`);
+    const nome = `fundo-${randomBytes(4).toString('hex')}.${ext}`;
+    const destino = path.join(pasta, nome);
     fs.writeFileSync(`${destino}.tmp`, buf);
     fs.renameSync(`${destino}.tmp`, destino);
-    for (const e of Object.values(EXT_FOTO)) {
-      if (e !== ext) fs.rmSync(path.join(pasta, `fundo.${e}`), { force: true });
+    try {
+      const dados = store.aplicar('adicionarFoto', { nome });
+      enviarJson(res, 200, { dados, nome });
+    } catch (e) {
+      fs.rmSync(destino, { force: true });
+      throw e;
     }
-    const dados = store.aplicar('definirAparencia', { foto: `fundo.${ext}` });
+  }
+
+  // Nome vindo da URL só vale se estiver na galeria (e for só um nome de arquivo).
+  function arquivoDaGaleria(nome) {
+    if (typeof nome !== 'string' || !nomeDeFotoValido(nome)) return null;
+    if (!normalizarAparencia(store.get().aparencia).fotos.includes(nome)) return null;
+    return path.join(dataDir, 'wallpaper', nome);
+  }
+
+  function removerFoto(url, res) {
+    const nome = url.searchParams.get('nome');
+    if (!arquivoDaGaleria(nome)) throw new HttpErro(400, 'Foto não encontrada na galeria.');
+    const dados = store.aplicar('removerFoto', { nome });
+    fs.rmSync(path.join(dataDir, 'wallpaper', nome), { force: true });
     enviarJson(res, 200, { dados });
   }
 
@@ -216,10 +238,19 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
       return res.end();
     }
     if (metodo === 'POST' && pathname === '/api/foto') return foto(req, res);
+    if (metodo === 'DELETE' && pathname === '/api/foto') return removerFoto(url, res);
     if (metodo === 'GET' && pathname === '/fundo') {
-      const nome = store.get().aparencia?.foto;
-      if (!nome) return enviarJson(res, 404, { erro: 'Sem foto de fundo.' });
-      return servirArquivo(res, path.join(dataDir, 'wallpaper', path.basename(nome)));
+      const nome = fotoAtual(store.get().aparencia, new Date());
+      const abs = nome && arquivoDaGaleria(nome);
+      if (!abs) return enviarJson(res, 404, { erro: 'Sem foto de fundo.' });
+      return servirArquivo(res, abs, 'no-store');
+    }
+    if (metodo === 'GET' && pathname.startsWith('/fundo/')) {
+      let nome;
+      try { nome = decodeURIComponent(pathname.slice('/fundo/'.length)); } catch { nome = null; }
+      const abs = arquivoDaGaleria(nome);
+      if (!abs) return enviarJson(res, 404, { erro: 'Foto não encontrada.' });
+      return servirArquivo(res, abs, 'public, max-age=86400');
     }
     if (metodo === 'GET' && pathname === '/api/eventos') return eventos(req, res);
     return enviarJson(res, 404, { erro: 'Rota não encontrada.' });

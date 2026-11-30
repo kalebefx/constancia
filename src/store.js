@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { OPS, OpError } from './ops.js';
+import { OPS, OpError, normalizarAparencia } from './ops.js';
 import { localIsoTimestamp } from './dates.js';
 
 const MSG_AUSENTE = 'dados.json não encontrado: rode npm run seed';
@@ -13,7 +13,7 @@ const vazio = () => ({
   tarefas: [],
   recorrentes: [],
   recorrentesFeitas: {},
-  aparencia: { foto: null, escurecer: 0.45 },
+  aparencia: { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' },
 });
 
 function parsear(raw) {
@@ -39,7 +39,7 @@ function parsear(raw) {
     tarefas: lista('tarefas'),
     recorrentes: lista('recorrentes'),
     recorrentesFeitas: objeto('recorrentesFeitas', {}),
-    aparencia: { ...vazio().aparencia, ...objeto('aparencia', {}) },
+    aparencia: normalizarAparencia(objeto('aparencia', {})),
   };
 }
 

@@ -117,6 +117,50 @@ function slug(nome) {
   return s || novoId();
 }
 
+// ---------- galeria de fundos ----------
+
+export const TROCAS = ['desligada', 'diaria', 'horaria'];
+export const MAX_FOTOS = 30;
+// `fundo-<8 hex>.<ext>` (galeria) ou `fundo.<ext>` (arquivo legado de antes da galeria)
+const RE_FOTO = /^fundo(-[0-9a-f]{8})?\.(jpg|png|webp)$/;
+export const nomeDeFotoValido = (n) => typeof n === 'string' && RE_FOTO.test(n);
+
+/** Aparência no formato atual; aceita dados antigos (`{ foto, escurecer }`) sem perder nada. */
+export function normalizarAparencia(ap) {
+  const a = ap && typeof ap === 'object' && !Array.isArray(ap) ? ap : {};
+  const fotos = [];
+  const lista = Array.isArray(a.fotos) ? a.fotos : [];
+  for (const n of lista) if (nomeDeFotoValido(n) && !fotos.includes(n)) fotos.push(n);
+  if (!Array.isArray(a.fotos) && nomeDeFotoValido(a.foto)) fotos.push(a.foto);
+  const esc = typeof a.escurecer === 'number' && a.escurecer >= 0 && a.escurecer <= 1 ? a.escurecer : 0.45;
+  return {
+    fotos,
+    foto: fotos.includes(a.foto) ? a.foto : null,
+    escurecer: esc,
+    troca: TROCAS.includes(a.troca) ? a.troca : 'desligada',
+  };
+}
+
+/**
+ * Foto que deve estar no fundo agora. Só usa a data/hora locais de `agora`.
+ * diaria: dia do ano (1 = 1º de janeiro) % n; horaria: (dias desde 1970 * 24 + hora) % n.
+ */
+export function fotoAtual(aparencia, agora = new Date()) {
+  const ap = normalizarAparencia(aparencia);
+  const n = ap.fotos.length;
+  if (n === 0) return null;
+  if (ap.troca === 'diaria') {
+    const doAno = Math.round((Date.UTC(agora.getFullYear(), agora.getMonth(), agora.getDate())
+      - Date.UTC(agora.getFullYear(), 0, 1)) / 86400000) + 1;
+    return ap.fotos[doAno % n];
+  }
+  if (ap.troca === 'horaria') {
+    const dias = Math.round(Date.UTC(agora.getFullYear(), agora.getMonth(), agora.getDate()) / 86400000);
+    return ap.fotos[(dias * 24 + agora.getHours()) % n];
+  }
+  return ap.foto;
+}
+
 // ---------- visões derivadas ----------
 
 export function progressoDe(proj, hoje) {
@@ -173,7 +217,7 @@ function nivelDoPrazo(dias) {
   return 'normal';
 }
 
-export function visaoWallpaper(d, hoje) {
+export function visaoWallpaper(d, hoje, agora = new Date()) {
   const ativos = (d.projetos || []).filter((p) => NO_PAINEL.includes((p.status ?? 'ativo')));
   const projetos = [];
   for (const p of ativos) {
@@ -196,7 +240,9 @@ export function visaoWallpaper(d, hoje) {
     })
     .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0))
     .slice(0, 4);
-  return { projetos, prazos, aparencia: d.aparencia };
+  const aparencia = { ...normalizarAparencia(d.aparencia), fotoAtual: null };
+  aparencia.fotoAtual = fotoAtual(aparencia, agora);
+  return { projetos, prazos, aparencia };
 }
 
 export function resumoInicio(d, hoje) {
@@ -505,16 +551,46 @@ export const OPS = {
   },
 
   definirAparencia(d, a = {}) {
-    if (a.foto === undefined && a.escurecer === undefined) throw new OpError('informe foto e/ou escurecer');
+    if (a.foto === undefined && a.escurecer === undefined && a.troca === undefined) {
+      throw new OpError('informe foto, escurecer e/ou troca');
+    }
     if (a.foto !== undefined && a.foto !== null && typeof a.foto !== 'string') throw new OpError('foto deve ser texto ou nulo');
     if (a.escurecer !== undefined && (typeof a.escurecer !== 'number' || !(a.escurecer >= 0 && a.escurecer <= 1))) {
       throw new OpError('escurecer deve ser um número de 0 a 1');
     }
+    if (a.troca !== undefined) opcao(a.troca, TROCAS, 'troca');
     return mutar(d, (n) => {
-      const ap = (n.aparencia ||= { foto: null, escurecer: 0.45 });
-      if (a.foto !== undefined) ap.foto = a.foto;
+      const ap = (n.aparencia = normalizarAparencia(n.aparencia));
+      if (a.foto !== undefined) {
+        if (a.foto !== null && !ap.fotos.includes(a.foto)) throw new OpError(`foto não está na galeria: ${a.foto}`);
+        ap.foto = a.foto;
+      }
       if (a.escurecer !== undefined) ap.escurecer = a.escurecer;
+      if (a.troca !== undefined) ap.troca = a.troca;
       return 'ajustou aparência do wallpaper';
+    });
+  },
+
+  adicionarFoto(d, a = {}) {
+    if (!nomeDeFotoValido(a.nome)) throw new OpError('nome de foto inválido');
+    return mutar(d, (n) => {
+      const ap = (n.aparencia = normalizarAparencia(n.aparencia));
+      if (ap.fotos.includes(a.nome)) throw new OpError(`foto já está na galeria: ${a.nome}`);
+      if (ap.fotos.length >= MAX_FOTOS) throw new OpError(`a galeria já tem o máximo de ${MAX_FOTOS} fotos`);
+      ap.fotos.push(a.nome);
+      ap.foto = a.nome;
+      return `adicionou foto de fundo: ${a.nome}`;
+    });
+  },
+
+  removerFoto(d, a = {}) {
+    return mutar(d, (n) => {
+      const ap = (n.aparencia = normalizarAparencia(n.aparencia));
+      const i = ap.fotos.indexOf(a.nome);
+      if (i < 0) throw new OpError(`foto não encontrada: ${a.nome}`);
+      ap.fotos.splice(i, 1);
+      if (ap.foto === a.nome) ap.foto = ap.fotos[i] ?? ap.fotos[i - 1] ?? null;
+      return `removeu foto de fundo: ${a.nome}`;
     });
   },
 };
