@@ -462,3 +462,10 @@ test('projeto sem status conta como ativo (wallpaper e resumo)', () => {
   assert.ok(visaoWallpaper(d, HOJE).projetos.some((p) => p.nome === 'Alfa'));
   assert.equal(resumoInicio(d, HOJE).projetosAtivos, 3);
 });
+
+test('normalizarAparencia: preserva chaves extras desconhecidas', () => {
+  const r = normalizarAparencia({ fotos: ['fundo-aaaaaaaa.jpg'], foto: 'fundo-aaaaaaaa.jpg', extra: { x: 1 }, troca: 'xx' });
+  assert.deepEqual(r.extra, { x: 1 });
+  assert.equal(r.troca, 'desligada');
+  assert.deepEqual(r.fotos, ['fundo-aaaaaaaa.jpg']);
+});

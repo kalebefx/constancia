@@ -134,6 +134,7 @@ export function normalizarAparencia(ap) {
   if (!Array.isArray(a.fotos) && nomeDeFotoValido(a.foto)) fotos.push(a.foto);
   const esc = typeof a.escurecer === 'number' && a.escurecer >= 0 && a.escurecer <= 1 ? a.escurecer : 0.45;
   return {
+    ...a,
     fotos,
     foto: fotos.includes(a.foto) ? a.foto : null,
     escurecer: esc,

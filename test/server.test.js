@@ -242,3 +242,20 @@ test('segurança: text/plain 415, Host 403, Origin 403, mesma origem ok, URL rui
   assert.equal((await fetch(base + '/painel/%E0%A4%A')).status, 400);
   assert.equal((await fetch(base + '/api/op/%E0%A4%A', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 400);
 });
+
+test('inicialização: apaga fotos órfãs de wallpaper/ e mantém as da galeria', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-orf-'));
+  try {
+    const dados = dadosIniciais();
+    dados.aparencia = { fotos: ['fundo-aaaaaaaa.png'], foto: 'fundo-aaaaaaaa.png', escurecer: 0.45, troca: 'desligada' };
+    fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dados));
+    const w = path.join(d, 'wallpaper');
+    fs.mkdirSync(w);
+    for (const n of ['fundo-aaaaaaaa.png', 'fundo-bbbbbbbb.jpg', 'fundo-cccccccc.webp', 'outro.txt']) fs.writeFileSync(path.join(w, n), 'x');
+    const s = await criarServidor({ dataDir: d, githubUser: 'x', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.deepEqual(fs.readdirSync(w).sort(), ['fundo-aaaaaaaa.png', 'outro.txt']);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});

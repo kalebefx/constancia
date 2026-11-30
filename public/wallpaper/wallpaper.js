@@ -260,7 +260,7 @@ function mostrarFoto(url) {
       }, reduzMovimento.matches ? 0 : CROSSFADE_MS + 50);
     }
   }).catch(() => {
-    // /fundo falhou (404, arquivo ruim, servidor caiu): a foto atual fica na tela;
+    // a foto falhou (404, arquivo ruim, servidor caiu): a foto atual fica na tela;
     // o próximo aviso tenta essa URL de novo
     if (pedido === pedidoFoto) urlFoto = urlMostrada;
   });
@@ -280,7 +280,8 @@ function renderFundo(ap) {
   const e = Number(aparencia.escurecer);
   escurecer = Number.isFinite(e) ? Math.max(0, Math.min(1, e)) : 0.45;
   const versao = aparencia.fotoAtual || aparencia.foto;
-  mostrarFoto(versao ? `/fundo?v=${encodeURIComponent(String(versao))}` : null);
+  // URL cacheável com o nome exato: decode e CSS reusam o mesmo download e não há troca no meio
+  mostrarFoto(versao ? `/fundo/${encodeURIComponent(String(versao))}` : null);
   aplicarVeu();
 }
 

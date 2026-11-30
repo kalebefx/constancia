@@ -107,6 +107,16 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
   };
 
   const store = createStore(dataDir);
+  // Órfãs (arquivo que sobrou de um DELETE que falhou ou de uma queda): apaga no início, sem derrubar nada.
+  try {
+    const pasta = path.join(dataDir, 'wallpaper');
+    const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
+    for (const n of fs.existsSync(pasta) ? fs.readdirSync(pasta) : []) {
+      if (/^fundo-.+\.(jpg|png|webp)$/.test(n) && !na.has(n)) {
+        try { fs.rmSync(path.join(pasta, n), { force: true }); } catch (e) { log(`aviso: órfã ${n} não apagada (${e.code || e.message})`); }
+      }
+    }
+  } catch (e) { log(`aviso: limpeza de órfãs falhou (${e.message})`); }
   const github = createGithub({
     user: githubUser,
     cacheFile: path.join(dataDir, 'github-cache.json'),
@@ -157,13 +167,14 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     const destino = path.join(pasta, nome);
     fs.writeFileSync(`${destino}.tmp`, buf);
     fs.renameSync(`${destino}.tmp`, destino);
+    let dados;
     try {
-      const dados = store.aplicar('adicionarFoto', { nome });
-      enviarJson(res, 200, { dados, nome });
+      dados = store.aplicar('adicionarFoto', { nome });
     } catch (e) {
       fs.rmSync(destino, { force: true });
       throw e;
     }
+    enviarJson(res, 200, { dados, nome });
   }
 
   // Nome vindo da URL só vale se estiver na galeria (e for só um nome de arquivo).
@@ -177,7 +188,11 @@ export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
     const nome = url.searchParams.get('nome');
     if (!arquivoDaGaleria(nome)) throw new HttpErro(400, 'Foto não encontrada na galeria.');
     const dados = store.aplicar('removerFoto', { nome });
-    fs.rmSync(path.join(dataDir, 'wallpaper', nome), { force: true });
+    try {
+      fs.rmSync(path.join(dataDir, 'wallpaper', nome), { force: true });
+    } catch (e) {
+      log(`aviso: não consegui apagar ${nome} (${e.code || e.message}); fica órfã até a próxima inicialização`);
+    }
     enviarJson(res, 200, { dados });
   }
 
