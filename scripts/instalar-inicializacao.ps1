@@ -21,6 +21,7 @@ $atalho = Join-Path $pastaInicio 'painel-dev.lnk'
 
 function Get-PortaPainel {
   $porta = 3000
+  if ($env:PAINEL_PORT -and [int]::TryParse($env:PAINEL_PORT, [ref]$null) -and [int]$env:PAINEL_PORT -gt 0 -and [int]$env:PAINEL_PORT -lt 65536) { return [int]$env:PAINEL_PORT }
   $arq = Join-Path $raiz 'config.json'
   if (Test-Path -LiteralPath $arq) {
     try {
