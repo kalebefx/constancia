@@ -1,0 +1,286 @@
+// Servidor HTTP local: API JSON, SSE, arquivos estáticos e inicialização.
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
+import { localDate, addDays, localIsoTimestamp } from './dates.js';
+import { OpError, tarefasDoDia, visaoWallpaper } from './ops.js';
+import { createStore } from './store.js';
+import { createGithub } from './github.js';
+import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
+
+const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const PUBLICO = path.join(RAIZ, 'public');
+const VERSAO = JSON.parse(fs.readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version;
+
+const LIMITE_JSON = 1024 * 1024;
+const LIMITE_FOTO = 15 * 1024 * 1024;
+const PING_MS = 25_000;
+
+const TIPOS = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.json': 'application/json; charset=utf-8',
+  '.woff2': 'font/woff2',
+};
+const EXT_FOTO = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
+
+class HttpErro extends Error {
+  constructor(status, mensagem) {
+    super(mensagem);
+    this.status = status;
+  }
+}
+
+export function aoErroDeEscuta(err) {
+  return err && err.code === 'EADDRINUSE' ? 'ja-rodando' : 'outro';
+}
+
+function enviarJson(res, status, corpo) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(corpo));
+}
+
+function lerCorpo(req, limite) {
+  return new Promise((resolve, reject) => {
+    const partes = [];
+    let total = 0;
+    let estourou = false;
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > limite) {
+        estourou = true;
+        partes.length = 0;
+      } else if (!estourou) {
+        partes.push(c);
+      }
+    });
+    req.on('end', () => (estourou ? reject(new HttpErro(413, 'Corpo grande demais.')) : resolve(Buffer.concat(partes))));
+    req.on('error', reject);
+  });
+}
+
+async function lerJson(req) {
+  const buf = await lerCorpo(req, LIMITE_JSON);
+  if (buf.length === 0) return {};
+  try {
+    return JSON.parse(buf.toString('utf8'));
+  } catch {
+    throw new HttpErro(400, 'JSON inválido.');
+  }
+}
+
+function servirArquivo(res, abs) {
+  let st;
+  try { st = fs.statSync(abs); } catch { st = null; }
+  if (!st || !st.isFile()) return enviarJson(res, 404, { erro: 'Não encontrado.' });
+  const tipo = TIPOS[path.extname(abs).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': tipo, 'Content-Length': st.size, 'Cache-Control': 'no-cache' });
+  fs.createReadStream(abs).on('error', () => res.destroy()).pipe(res);
+}
+
+function servirEstatico(res, pathname) {
+  let rel;
+  try { rel = decodeURIComponent(pathname); } catch { throw new HttpErro(400, 'Caminho inválido.'); }
+  if (rel.includes('\0') || rel.includes('\\')) throw new HttpErro(400, 'Caminho inválido.');
+  if (rel.endsWith('/')) rel += 'index.html';
+  const abs = path.resolve(PUBLICO, '.' + rel);
+  const relativo = path.relative(PUBLICO, abs);
+  if (relativo.startsWith('..') || path.isAbsolute(relativo)) throw new HttpErro(400, 'Caminho inválido.');
+  servirArquivo(res, abs);
+}
+
+export function criarServidor({ dataDir, githubUser, port, fetchFn } = {}) {
+  const arquivoLog = path.join(dataDir, 'painel-dev.log');
+  const log = (msg) => {
+    try { fs.appendFileSync(arquivoLog, `${localIsoTimestamp()} ${msg}\n`); } catch { /* log nunca derruba */ }
+  };
+
+  const store = createStore(dataDir);
+  const github = createGithub({
+    user: githubUser,
+    cacheFile: path.join(dataDir, 'github-cache.json'),
+    fetchFn,
+    log,
+  });
+  const clientes = new Set();
+  const avisar = () => {
+    for (const res of clientes) {
+      try { res.write('event: mudou\ndata: {}\n\n'); } catch { clientes.delete(res); }
+    }
+  };
+  store.onChange(avisar);
+  github.onAtualizado(avisar);
+
+  const ping = setInterval(() => {
+    for (const res of clientes) {
+      try { res.write(': ping\n\n'); } catch { clientes.delete(res); }
+    }
+  }, PING_MS);
+  ping.unref();
+
+  function eventos(req, res) {
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-store',
+      Connection: 'keep-alive',
+    });
+    res.write('retry: 3000\n\n');
+    clientes.add(res);
+    const sair = () => clientes.delete(res);
+    req.on('close', sair);
+    res.on('close', sair);
+  }
+
+  async function foto(req, res) {
+    const tipo = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    const ext = EXT_FOTO[tipo];
+    if (!ext) throw new HttpErro(415, 'Envie uma imagem JPEG, PNG ou WebP.');
+    const buf = await lerCorpo(req, LIMITE_FOTO);
+    if (buf.length === 0) throw new HttpErro(400, 'Imagem vazia.');
+    const pasta = path.join(dataDir, 'wallpaper');
+    fs.mkdirSync(pasta, { recursive: true });
+    for (const e of Object.values(EXT_FOTO)) {
+      if (e !== ext) fs.rmSync(path.join(pasta, `fundo.${e}`), { force: true });
+    }
+    const destino = path.join(pasta, `fundo.${ext}`);
+    fs.writeFileSync(`${destino}.tmp`, buf);
+    fs.renameSync(`${destino}.tmp`, destino);
+    const dados = store.aplicar('definirAparencia', { foto: `fundo.${ext}` });
+    enviarJson(res, 200, { dados });
+  }
+
+  async function rotear(req, res, url) {
+    const { pathname } = url;
+    const metodo = req.method;
+
+    if (metodo === 'GET' && pathname === '/') {
+      res.writeHead(302, { Location: '/painel/' });
+      return res.end();
+    }
+    if (metodo === 'GET' && (pathname === '/painel' || pathname === '/wallpaper')) {
+      res.writeHead(302, { Location: `${pathname}/` });
+      return res.end();
+    }
+    if (metodo === 'GET' && (pathname.startsWith('/painel/') || pathname.startsWith('/wallpaper/'))) {
+      return servirEstatico(res, pathname);
+    }
+    if (metodo === 'GET' && pathname === '/api/saude') return enviarJson(res, 200, { ok: true, versao: VERSAO });
+    if (metodo === 'GET' && pathname === '/api/dados') {
+      return enviarJson(res, 200, { dados: store.get(), erro: store.erro() });
+    }
+    if (metodo === 'GET' && pathname === '/api/hoje') {
+      const dia = url.searchParams.get('dia') || localDate();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dia)) throw new HttpErro(400, 'Parâmetro "dia" inválido.');
+      const dados = store.get();
+      const fim = addDays(dia, 7);
+      const proximos = (dados.tarefas || [])
+        .filter((t) => t.data > dia && t.data <= fim)
+        .sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+      return enviarJson(res, 200, { dia, tarefas: tarefasDoDia(dados, dia), proximos });
+    }
+    if (metodo === 'GET' && pathname === '/api/wallpaper') {
+      return enviarJson(res, 200, {
+        ...visaoWallpaper(store.get(), localDate()),
+        github: github.get(),
+        erro: store.erro(),
+      });
+    }
+    if (metodo === 'POST' && pathname.startsWith('/api/op/')) {
+      const nome = decodeURIComponent(pathname.slice('/api/op/'.length));
+      const args = await lerJson(req);
+      const dados = store.aplicar(nome, args && typeof args === 'object' ? args : {});
+      return enviarJson(res, 200, { dados });
+    }
+    if (metodo === 'GET' && pathname === '/api/docs') return enviarJson(res, 200, listarDocs(dataDir));
+    if (metodo === 'GET' && pathname === '/api/doc') {
+      const texto = lerDoc(dataDir, url.searchParams.get('caminho'));
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(texto);
+    }
+    if (metodo === 'PUT' && pathname === '/api/doc') {
+      const buf = await lerCorpo(req, LIMITE_JSON * 4);
+      salvarDoc(dataDir, url.searchParams.get('caminho'), buf.toString('utf8'));
+      res.writeHead(204);
+      return res.end();
+    }
+    if (metodo === 'POST' && pathname === '/api/foto') return foto(req, res);
+    if (metodo === 'GET' && pathname === '/fundo') {
+      const nome = store.get().aparencia?.foto;
+      if (!nome) return enviarJson(res, 404, { erro: 'Sem foto de fundo.' });
+      return servirArquivo(res, path.join(dataDir, 'wallpaper', path.basename(nome)));
+    }
+    if (metodo === 'GET' && pathname === '/api/eventos') return eventos(req, res);
+    return enviarJson(res, 404, { erro: 'Rota não encontrada.' });
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      await rotear(req, res, new URL(req.url, 'http://127.0.0.1'));
+    } catch (e) {
+      const status = e instanceof HttpErro ? e.status
+        : (e instanceof OpError || e instanceof DocError) ? 400 : 500;
+      if (status === 500) log(`erro: ${e.stack || e.message}`);
+      if (res.headersSent) return res.end();
+      enviarJson(res, status, { erro: status === 500 ? 'Erro interno.' : e.message });
+    }
+  });
+
+  let fechou = false;
+  const fechar = () => {
+    if (fechou) return Promise.resolve();
+    fechou = true;
+    clearInterval(ping);
+    for (const res of clientes) { try { res.end(); } catch { /* ignora */ } }
+    clientes.clear();
+    github.parar();
+    store.fechar();
+    return new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeAllConnections?.();
+    });
+  };
+
+  return new Promise((resolve, reject) => {
+    server.once('error', (err) => {
+      clearInterval(ping);
+      github.parar();
+      store.fechar();
+      reject(err);
+    });
+    server.listen(port, '127.0.0.1', () => {
+      const url = `http://127.0.0.1:${server.address().port}/`;
+      github.iniciar();
+      log(`servidor iniciado em ${url} (dados em ${dataDir})`);
+      resolve({ url, fechar });
+    });
+  });
+}
+
+// ---------- execução direta ----------
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const cfg = loadConfig();
+  try {
+    const srv = await criarServidor(cfg);
+    console.log(`painel-dev em ${srv.url}`);
+    const sair = () => srv.fechar().finally(() => process.exit(0));
+    process.on('SIGINT', sair);
+    process.on('SIGTERM', sair);
+  } catch (e) {
+    if (aoErroDeEscuta(e) === 'ja-rodando') {
+      const msg = `painel-dev já está rodando na porta ${cfg.port}`;
+      console.log(msg);
+      try { fs.appendFileSync(path.join(cfg.dataDir, 'painel-dev.log'), `${localIsoTimestamp()} ${msg}\n`); } catch { /* ignora */ }
+      process.exit(0);
+    }
+    console.error(`painel-dev: falha ao iniciar (${e.message})`);
+    process.exit(1);
+  }
+}
