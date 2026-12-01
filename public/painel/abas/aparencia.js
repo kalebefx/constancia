@@ -327,6 +327,7 @@ function aoMensagemDaPrevia(e) {
   if (depois && depois.escala !== antes.escala) oque = `tamanho salvo (${Math.round(Number(depois.escala) * 100)}%)`;
   else if (depois && depois.alinhar !== antes.alinhar) oque = `alinhado ${depois.alinhar === 'centro' ? 'ao centro' : `à ${depois.alinhar}`}`;
   const refazer = depois && numeroOk(depois.x, 0, 100) && numeroOk(depois.y, 0, 100) && numeroOk(depois.escala, 0.5, 1.6)
+    && ['esquerda', 'centro', 'direita'].includes(depois.alinhar)
     ? { x: depois.x, y: depois.y, escala: depois.escala, alinhar: depois.alinhar } : null;
   toast(`${nome}: ${oque}.`, {
     desfazer: () => executar('definirAparencia', { layout: { [d.bloco]: antes } }, {

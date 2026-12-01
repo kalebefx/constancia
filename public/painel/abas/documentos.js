@@ -58,9 +58,8 @@ async function carregarLista() {
     const alvo = pedido;
     pedido = null;
     if (lista.some((d) => d.caminho === alvo)) {
-      modo = 'ver';
-      if (alvo === atual) { await atualizarDoDisco(); redesenhar(); return; }
-      await abrir(alvo);
+      if (alvo === atual) { modo = 'ver'; await atualizarDoDisco(); redesenhar(); return; }
+      await abrir(alvo, { modoNovo: 'ver' });
       return;
     }
   }
@@ -82,7 +81,7 @@ async function atualizarDoDisco() {
   } catch { /* arquivo sumiu: mantém o que está na tela */ }
 }
 
-async function abrir(caminho, { semGuarda = false } = {}) {
+async function abrir(caminho, { semGuarda = false, modoNovo = null } = {}) {
   if (caminho === atual) return;
   if (!semGuarda && temAlteracoes()) {
     const escolha = await modal({
@@ -98,6 +97,7 @@ async function abrir(caminho, { semGuarda = false } = {}) {
     if (!escolha || escolha === 'ficar') return;
     if (escolha === 'salvar' && !(await salvar())) return;
   }
+  if (modoNovo) modo = modoNovo; // só depois de confirmada a troca (guarda de alterações)
   carregandoDoc = true;
   atual = caminho;
   redesenhar();

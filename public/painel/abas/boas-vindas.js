@@ -251,7 +251,7 @@ async function enviar() {
   } catch (e) {
     if (e.status === 409) {
       st.erro = st.modo === 'refazer'
-        ? 'Esta versão do servidor ainda não aceita mudar as configurações por aqui. Os blocos do wallpaper você muda direto em Aparência; para nome, GitHub ou pasta, edite o config.json e reinicie o Constância.'
+        ? 'O servidor não aceitou a mudança agora (a configuração mudou em outra janela ou o servidor está em outro estado). Recarregue a página e tente de novo.'
         : 'O Constância já foi configurado (talvez em outra janela). Recarregue a página para abrir o painel.';
     } else if (e.status === 400) {
       st.erro = e.message;

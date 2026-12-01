@@ -56,7 +56,8 @@ async function gerarRelatorio() {
   } catch (e) {
     if (e.status === 409) {
       toast('O relatório de hoje já existe: abrindo o que está salvo.');
-      await abrirRelatorio(`relatorios/${estado.dia}.md`, null);
+      const dia = /relatorios\/(\d{4}-\d{2}-\d{2})\.md/.exec(String(e.message || ''))?.[1] || estado.dia;
+      await abrirRelatorio(`relatorios/${dia}.md`, null);
     } else {
       toast(`Não consegui gerar o relatório: ${e.message}`, { erro: true });
     }
@@ -93,7 +94,7 @@ function cardConcluidas(concluidas, total) {
         const p = projetoDaArea(nome);
         return h('div', { class: 'semana-area', style: `--cor:${p ? corDe(p) : 'var(--tx-3)'}` },
           h('p', { class: 'semana-area-nome' }, h('span', { class: 'ponto' }), h('span', { text: nome }), h('span', { class: 'semana-area-n', text: String(itens.length) })),
-          h('ul', { class: 'semana-itens' }, itens.map((t) => h('li', null, icone('check', 14), h('span', { text: t })))));
+          h('ul', { class: 'semana-itens' }, (Array.isArray(itens) ? itens : []).map((t) => h('li', null, icone('check', 14), h('span', { text: t })))));
       }))
       : h('div', { class: 'mini-vazio' }, h('p', { text: 'Nada concluído registrado nesta semana ainda. Cada tarefa, etapa ou prazo que você marcar aparece aqui.' })));
 }

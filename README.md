@@ -19,7 +19,7 @@ e sem dependências (só o Node.js). Seus dados ficam numa pasta sua, em arquivo
 
 Precisa de Windows 10 ou 11. O Node.js 22 ou mais novo é conferido pelo instalador (que oferece instalar pelo `winget`).
 
-1. **Baixe** o projeto: `git clone <url do repositório>` ou baixe o zip do GitHub (Code > Download ZIP) e extraia numa pasta que você não vá apagar (ex.: `C:\Programas\constancia`).
+1. **Baixe** o projeto: `git clone https://github.com/kalebefx/wallpaper-Interativo.git` e depois `cd wallpaper-Interativo`, ou baixe o zip do GitHub (Code > Download ZIP) e extraia numa pasta que você não vá apagar (ex.: `C:\Programas\constancia`).
 2. **Instale**: abra o PowerShell nessa pasta e rode
 
    ```
@@ -207,6 +207,10 @@ Se você usa o Claude Code, dá para criar um "fechei por hoje": você diz a fra
 - **`Ctrl+Alt+P` não abre nada.** O atalho vem do Menu Iniciar; rode o `instalar.ps1` de novo. Alguns programas capturam essa combinação.
 - **O comando `constancia` não é reconhecido.** Abra um terminal novo (o PATH só vale para terminais abertos depois) ou chame pelo caminho completo.
 - **O PowerShell recusa rodar o script.** Use o comando completo com `-ExecutionPolicy Bypass`, como nos exemplos acima.
+
+## Limitações
+
+- Desfazer a captura de uma "ideia" arquiva o projeto criado (não o apaga): ele some das listas, mas continua no `dados.json`.
 
 ## Desenvolvimento e contribuições
 

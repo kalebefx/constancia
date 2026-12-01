@@ -307,7 +307,7 @@ function desenharPrevia(i) {
     linhas.push(h('p', { class: 'captura-ok' }, icone('check', 15), 'Pronto para salvar. Aperte Enter.'));
     statusSr.textContent = `${TIPOS[tipo].nome}: ${(i.chips || []).filter((c) => c.rotulo !== 'Tipo').map((c) => `${c.rotulo} ${c.valor}`).join(', ')}.`;
   } else {
-    const projetoRuim = /projeto (não encontrado|ambíguo)/.test(motivo) || /falta o projeto/.test(motivo);
+    const projetoRuim = /projeto (não encontrado|ambíguo)/.test(motivo) || /o projeto/.test(motivo);
     linhas.push(h('div', { class: 'captura-falta', role: 'note' },
       icone('alerta', 16),
       h('div', null,
@@ -430,7 +430,7 @@ async function salvar({ continuar }) {
       return;
     }
     const { msg, desfazer } = await aplicar(i);
-    if (meu === seq || input.value === texto) {
+    if (input.value === texto) {
       input.value = '';
       ultima = null;
       desenharAjuda();
