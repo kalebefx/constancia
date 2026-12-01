@@ -117,7 +117,10 @@ body {
 
 /* ---------- sistemas: uma linha, sem caixas ---------- */
 .sistemas { display: flex; align-items: flex-start; gap: 2.4vw; white-space: nowrap; text-align: left }
-.sis { display: flex; align-items: flex-start; gap: .55vw }
+.sis { display: flex; align-items: flex-start; gap: .55vw; min-width: 0 }
+/* nomes/descrições longos cortam com "…" para 4 sistemas caberem até em 1366 px */
+.sis > div { min-width: 0; max-width: 15vw }
+.sis-nome, .sis-det { overflow: hidden; text-overflow: ellipsis }
 .sis .dot {
   flex: none; width: max(6px, .34vw); height: max(6px, .34vw); border-radius: 50%;
   margin-top: calc(var(--txt) * .65 - max(6px, .34vw) / 2);

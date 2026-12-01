@@ -334,11 +334,32 @@ function layoutDe(bruto, b) {
   };
 }
 
+const VISIVEL_MIN = 0.1; // pelo menos 10% da largura do bloco fica sempre na tela
+
+/**
+ * x (em %) ajustado para o bloco não sair da tela pela esquerda/direita: com
+ * alinhar 'direita' e x perto de 0 (ou 'esquerda' e x perto de 100) o bloco
+ * sumiria e não daria mais para pegá-lo no modo edição. Na vertical não há risco:
+ * o ponto de âncora acompanha o y. Usa offsetWidth (sem transform) × escala, então
+ * não depende de transições em andamento.
+ */
+function xNaTela(b, x) {
+  const n = posDe[b];
+  const l = layout[b];
+  const W = innerWidth;
+  const w = n ? n.offsetWidth * l.escala : 0;
+  if (!W || !w) return x;
+  const ax = ANCORA_X[l.alinhar] / 100;
+  const min = (((ax - 1 + VISIVEL_MIN) * w) / W) * 100;
+  const max = ((W - VISIVEL_MIN * w + ax * w) / W) * 100;
+  return limitar(x, Math.max(0, min), Math.min(100, max));
+}
+
 function aplicarPos(b) {
   const n = posDe[b];
   const l = layout[b];
   if (!n) return;
-  n.style.setProperty('--x', String(l.x));
+  n.style.setProperty('--x', String(xNaTela(b, l.x)));
   n.style.setProperty('--y', String(l.y));
   n.style.setProperty('--escala', String(l.escala));
   n.style.setProperty('--ax', String(ANCORA_X[l.alinhar]));
@@ -509,7 +530,7 @@ function iniciarEdicao() {
 
   async function salvar(b, antes) {
     const depois = { ...layout[b] };
-    if (mesmo(antes, depois)) { protegidos.delete(b); return; }
+    if (mesmo(antes, depois)) { liberar(b); return; }
     try {
       const r = await fetch('/api/op/definirAparencia', {
         method: 'POST',
@@ -526,10 +547,19 @@ function iniciarEdicao() {
       layout[b] = antes;
       aplicarPos(b);
     } finally {
-      protegidos.delete(b);
+      liberar(b);
       carregar();
     }
   }
+
+  /** Solta a proteção contra o SSE, a não ser que um novo gesto já tenha começado. */
+  function liberar(b) {
+    if (rodaAntes[b] || (gesto && gesto.b === b)) return;
+    protegidos.delete(b);
+  }
+
+  /** x mostrado agora (já ajustado para a tela), base dos cálculos dos gestos. */
+  const xMostrado = (b) => xNaTela(b, layout[b].x);
 
   function fimDoGesto(n) {
     n.classList.remove('arrastando');
@@ -548,10 +578,11 @@ function iniciarEdicao() {
       if (e.button !== 0 || gesto) return;
       e.preventDefault();
       try { n.setPointerCapture(e.pointerId); } catch { /* sem captura, o arraste ainda funciona dentro do bloco */ }
-      const ancora = { x: (layout[b].x / 100) * innerWidth, y: (layout[b].y / 100) * innerHeight };
+      const xBase = xMostrado(b);
+      const ancora = { x: (xBase / 100) * innerWidth, y: (layout[b].y / 100) * innerHeight };
       gesto = {
         b, id: e.pointerId, tipo: e.target === alca ? 'escala' : 'mover',
-        x0: e.clientX, y0: e.clientY, inicio: { ...layout[b] }, moveu: false,
+        x0: e.clientX, y0: e.clientY, inicio: { ...layout[b] }, xBase, moveu: false,
         ancora, d0: Math.max(8, Math.hypot(e.clientX - ancora.x, e.clientY - ancora.y)),
       };
       protegidos.add(b);
@@ -566,7 +597,7 @@ function iniciarEdicao() {
       if (!g.moveu && Math.hypot(dx, dy) < 3) return; // clique/duplo clique não move
       g.moveu = true;
       if (g.tipo === 'mover') {
-        const xLivre = g.inicio.x + (dx / innerWidth) * 100;
+        const xLivre = g.xBase + (dx / innerWidth) * 100;
         const yLivre = g.inicio.y + (dy / innerHeight) * 100;
         const noCentroX = Math.abs(xLivre - 50) < ENCAIXE;
         const noCentroY = Math.abs(yLivre - 50) < ENCAIXE;
@@ -582,6 +613,8 @@ function iniciarEdicao() {
         const escala = Math.round(((g.inicio.escala * d) / g.d0) / PASSO_ESCALA) * PASSO_ESCALA;
         layout[b] = { ...layout[b], escala: arred(limitar(escala, 0.5, 1.6), 2) };
       }
+      // o que é salvo já é o que está na tela (nunca um bloco fora da tela)
+      layout[b].x = arred(xMostrado(b), 1);
       aplicarPos(b);
     });
 
@@ -590,7 +623,7 @@ function iniciarEdicao() {
       if (!g || g.b !== b || e.pointerId !== g.id) return;
       fimDoGesto(n);
       if (g.moveu) salvar(b, g.inicio);
-      else protegidos.delete(b);
+      else liberar(b);
     });
 
     n.addEventListener('pointercancel', (e) => {
@@ -599,7 +632,7 @@ function iniciarEdicao() {
       fimDoGesto(n);
       layout[b] = g.inicio;
       aplicarPos(b);
-      protegidos.delete(b);
+      liberar(b);
     });
 
     n.addEventListener('wheel', (e) => {
@@ -609,6 +642,7 @@ function iniciarEdicao() {
       protegidos.add(b);
       const passo = e.deltaY < 0 ? PASSO_ESCALA : -PASSO_ESCALA;
       layout[b] = { ...layout[b], escala: arred(limitar(layout[b].escala + passo, 0.5, 1.6), 2) };
+      layout[b].x = arred(xMostrado(b), 1);
       aplicarPos(b);
       clearTimeout(timerRoda[b]);
       timerRoda[b] = setTimeout(() => {
@@ -624,12 +658,13 @@ function iniciarEdicao() {
       // troca o lado da âncora sem tirar o bloco do lugar: só o alinhamento muda
       const antes = { ...layout[b] };
       const prox = ALINHAMENTOS[(ALINHAMENTOS.indexOf(antes.alinhar) + 1) % ALINHAMENTOS.length];
-      const r = n.getBoundingClientRect();
-      const esquerda = (r.left / innerWidth) * 100;
-      const largura = (r.width / innerWidth) * 100;
-      const x = arred(limitar(esquerda + (largura * ANCORA_X[prox]) / 100, 0, 100), 1);
+      // posição calculada pelos valores finais (não pela caixa na tela, que pode estar
+      // no meio da transição de 450 ms depois de um giro da roda ou de um modelo)
+      const largura = ((posDe[b].offsetWidth * antes.escala) / innerWidth) * 100;
+      const esquerda = xMostrado(b) - (largura * ANCORA_X[antes.alinhar]) / 100;
       protegidos.add(b);
-      layout[b] = { ...antes, x, alinhar: prox };
+      layout[b] = { ...antes, alinhar: prox, x: limitar(esquerda + (largura * ANCORA_X[prox]) / 100, 0, 100) };
+      layout[b].x = arred(xMostrado(b), 1);
       aplicarPos(b);
       salvar(b, antes);
     });
@@ -639,6 +674,13 @@ function iniciarEdicao() {
 // ---------- início ----------
 
 for (const b of BLOCOS) aplicarPos(b); // posições padrão até chegar o layout salvo
+// o limite "não sair da tela" depende da largura do bloco: refaz quando o conteúdo
+// ou a janela mudam de tamanho (só dispara em mudança real, sem custo parado)
+if ('ResizeObserver' in window) {
+  const observador = new ResizeObserver((itens) => { for (const i of itens) aplicarPos(i.target.dataset.bloco); });
+  for (const b of BLOCOS) if (posDe[b]) observador.observe(posDe[b]);
+}
+window.addEventListener('resize', () => { for (const b of BLOCOS) aplicarPos(b); });
 if (EDITAR) iniciarEdicao();
 // a primeira carga vem do `open` do SSE (e de novo a cada reconexão)
 tick();
