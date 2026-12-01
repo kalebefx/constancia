@@ -15,7 +15,8 @@ const DIA_POR_TOKEN = {
 const sem = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const pad = (n) => String(n).padStart(2, '0');
 const dm = (iso) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
-const semPontuacao = (s) => sem(s).replace(/[,;.]+$/, '');
+const semPontuacao = (s) => sem(s).replace(/^[(]+/, '').replace(/[,.;:!?)]+$/, '');
+const CONECTORES = new Set(['na', 'no', 'dia', 'ate', 'proxima', 'proximo', 'essa', 'esta']);
 
 function tokenDia(t) {
   const k = semPontuacao(t).replace(/-feira$/, '');
@@ -35,7 +36,7 @@ function dataValida(a, m, d) {
 }
 
 // Tenta ler uma data a partir de tokens[i]. Retorna { data | invalida, usados } ou null.
-function lerData(tokens, i, hoje) {
+function lerData(tokens, i, hoje, ambiguaOk) {
   const t = semPontuacao(tokens[i]);
   const t1 = tokens[i + 1] !== undefined ? semPontuacao(tokens[i + 1]) : '';
   const t2 = tokens[i + 2] !== undefined ? semPontuacao(tokens[i + 2]) : '';
@@ -47,9 +48,9 @@ function lerData(tokens, i, hoje) {
     return n > 3650 ? { invalida: true, usados: 3 } : { data: addDays(hoje, n), usados: 3 };
   }
   const dia = tokenDia(tokens[i]);
-  if (dia !== undefined) return { data: proximoDia(hoje, dia), usados: 1 };
+  if (dia !== undefined) return !ambiguaOk ? null : { data: proximoDia(hoje, dia), usados: 1 };
   const m = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(t);
-  if (m) {
+  if (m && (m[3] || ambiguaOk)) {
     const d = Number(m[1]);
     const mes = Number(m[2]);
     if (m[3]) {
@@ -109,7 +110,9 @@ function interpretar(textoBruto, ctx) {
 
   const tokens = resto.split(/\s+/).filter(Boolean);
   const lerDatas = ['tarefa', 'prazo', 'etapa'].includes(tipo);
-  const lerPrioridade = !['ideia', 'nota'].includes(tipo);
+  const lerPrioridade = tipo === 'tarefa';
+  let ultimo = -1;
+  tokens.forEach((t, k) => { if (!t.replace(/^[(]+/, '').startsWith('#') && t !== '!') ultimo = k; });
   let termoProjeto = null;
   let alta = false;
   let data = null;
@@ -120,11 +123,13 @@ function interpretar(textoBruto, ctx) {
 
   for (let i = 0; i < tokens.length; i++) {
     const tk = tokens[i];
-    if (tk.startsWith('#')) {
+    const th = tk.replace(/^[(]+/, '');
+    if (th.startsWith('#')) {
       if (tipo === 'ideia') return falha(tipo, 'ideia não usa #projeto');
-      if (tk.length === 1) return falha(tipo, 'falta o nome do projeto depois de #');
+      if (th.length === 1) return falha(tipo, 'falta o nome do projeto depois de #');
       if (termoProjeto !== null) return falha(tipo, 'use só um #projeto por linha');
-      termoProjeto = tk.slice(1);
+      termoProjeto = th.slice(1).replace(/[,.;:!?)]+$/, '');
+      if (!termoProjeto) return falha(tipo, 'falta o nome do projeto depois de #');
       continue;
     }
     if (tk === '!' && lerPrioridade) {
@@ -132,9 +137,11 @@ function interpretar(textoBruto, ctx) {
       continue;
     }
     if (lerDatas) {
-      const r = lerData(tokens, i, hoje);
+      const apos = i > 0 && CONECTORES.has(semPontuacao(tokens[i - 1])) && palavras.length && palavras[palavras.length - 1] === tokens[i - 1];
+      const r = lerData(tokens, i, hoje, i === ultimo || apos);
       if (r) {
         if (data || dataInvalida) muitasDatas = true;
+        if (r.usados === 1 && apos) palavras.pop();
         if (r.invalida) dataInvalida = true;
         else data = r.data;
         i += r.usados - 1;
