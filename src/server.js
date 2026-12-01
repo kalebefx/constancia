@@ -16,6 +16,7 @@ import { dadosIniciais } from '../scripts/seed.js';
 import { caminhosDe, migrarLayout, garantirEstrutura } from './caminhos.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
 import { renomearComRetentativa } from './arquivos.js';
+import { createMidia } from './midia.js';
 
 const RAIZ = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PUBLICO = path.join(RAIZ, 'public');
@@ -241,7 +242,16 @@ function gravarDadosNovos(arquivo, dados) {
   renomearComRetentativa(tmp, arquivo);
 }
 
-export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '', port, fetchFn, configPath } = {}) {
+// Mídia inerte: o padrão de quem não passa `midia` (testes). Só a execução direta liga o ajudante do Windows.
+const MIDIA_INERTE = {
+  get: () => ({ disponivel: false, tocando: false }),
+  capa: () => null,
+  comando: async () => ({ ok: false, msg: 'mídia indisponível' }),
+  iniciar() {}, parar() {}, onMudou: () => () => {},
+};
+const COMANDOS_MIDIA = new Set(['tocarPausar', 'proxima', 'anterior']);
+
+export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '', port, fetchFn, configPath, midia = MIDIA_INERTE } = {}) {
   // Valores em uso: o assistente de boas-vindas troca tudo isto sem reiniciar o processo.
   let cfg = { dataDir, docsDir, githubUser, nome };
   // Modo configuração: só quando o chamador informa onde fica o config.json e ele não existe.
@@ -261,6 +271,18 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
       try { res.write('event: mudou\ndata: {}\n\n'); } catch { clientes.delete(res); }
     }
   };
+
+  // "Tocando agora": evento próprio (`midia`), separado do `mudou`.
+  const avisarMidia = (estado) => {
+    const msg = `event: midia
+data: ${JSON.stringify(estado)}
+
+`;
+    for (const res of clientes) {
+      try { res.write(msg); } catch { clientes.delete(res); }
+    }
+  };
+  const soltarMidia = midia.onMudou(avisarMidia);
 
   // Tudo o que depende da pasta de dados. Roda na subida normal ou ao concluir o assistente.
   function iniciarModoNormal(jaMigradosEmFotos = [], migrar = true) {
@@ -326,12 +348,14 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
   function iniciarServicos() {
     github.iniciar();
     sistemas.iniciar();
+    midia.iniciar();
   }
 
   function pararServicos() {
     for (const f of soltar.splice(0)) { try { f(); } catch { /* ignora */ } }
     sistemas?.parar();
     github?.parar();
+    midia.parar();
     store?.fechar();
   }
 
@@ -578,6 +602,20 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
         erro: store.erro(),
       });
     }
+    if (metodo === 'GET' && pathname === '/api/midia') return enviarJson(res, 200, midia.get());
+    if (metodo === 'GET' && pathname === '/api/midia/capa') {
+      const c = midia.capa();
+      if (!c) return enviarJson(res, 404, { erro: 'Sem capa.' });
+      res.writeHead(200, { 'Content-Type': c.tipo, 'Content-Length': c.bytes.length, 'Cache-Control': 'no-store' });
+      return res.end(c.bytes);
+    }
+    if (metodo === 'POST' && pathname.startsWith('/api/midia/')) {
+      const cmd = pathname.slice('/api/midia/'.length);
+      if (!COMANDOS_MIDIA.has(cmd)) return enviarJson(res, 404, { erro: 'Comando de mídia desconhecido.' });
+      await lerJson(req);
+      const r = await midia.comando(cmd);
+      return r.ok ? enviarJson(res, 200, { ok: true }) : enviarJson(res, 409, { ok: false, erro: r.msg });
+    }
     if (metodo === 'GET' && pathname === '/api/sistemas') return enviarJson(res, 200, { sistemas: sistemas.get() });
     if (metodo === 'GET' && pathname === '/api/semana') return enviarJson(res, 200, resumoSemana(store.get(), localDate()));
     if (metodo === 'POST' && pathname === '/api/semana/relatorio') {
@@ -647,6 +685,7 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
     if (fechou) return Promise.resolve();
     fechou = true;
     clearInterval(ping);
+    soltarMidia();
     for (const res of clientes) { try { res.end(); } catch { /* ignora */ } }
     clientes.clear();
     pararServicos();
@@ -659,6 +698,7 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
   return new Promise((resolve, reject) => {
     server.once('error', (err) => {
       clearInterval(ping);
+      soltarMidia();
       pararServicos();
       reject(err);
     });
@@ -685,7 +725,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   process.on('uncaughtException', fatal('uncaughtException'));
   process.on('unhandledRejection', fatal('unhandledRejection'));
   try {
-    const srv = await criarServidor({ ...cfg, configPath });
+    const midia = createMidia({ log: (m) => registrarNoLog(cfg.dataDir, m) });
+    const srv = await criarServidor({ ...cfg, configPath, midia });
     console.log(`painel-dev em ${srv.url}`);
     const sair = () => srv.fechar().finally(() => process.exit(0));
     process.on('SIGINT', sair);
