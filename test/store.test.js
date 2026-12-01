@@ -163,7 +163,7 @@ test('validação: campos opcionais ausentes ganham padrão', () => {
     assert.equal(s.erro(), null);
     const d = s.get();
     assert.deepEqual([d.tarefas, d.recorrentes, d.recorrentesFeitas], [[], [], {}]);
-    assert.deepEqual(d.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' });
+    assert.deepEqual(d.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
     assert.equal(d.projetos[0].id, 'p');
   } finally { s.fechar(); }
 });
@@ -252,7 +252,7 @@ test('aparencia legada (só foto) vira galeria de um item', () => {
   escrever(dir, { versao: 1, aparencia: { foto: 'fundo.jpg', escurecer: 0.3 } });
   const s = createStore(dir);
   try {
-    assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada' });
+    assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
   } finally { s.fechar(); }
 });
 
@@ -264,10 +264,10 @@ test('aplicar sobre dados.json quebrado guarda uma cópia .invalido-<data> antes
   try {
     escrever(dir, '{ quebrado à mão');
     s.aplicar('adicionarTarefa', { texto: 'nova', data: '2026-11-29' });
-    const copias = fs.readdirSync(dir).filter((n) => n.startsWith('dados.json.invalido-'));
+    const copias = fs.readdirSync(path.join(dir, '.constancia', 'backups')).filter((n) => n.startsWith('dados.json.invalido-'));
     assert.equal(copias.length, 1);
     assert.match(copias[0], /^dados\.json\.invalido-\d{8}-\d{6}$/);
-    assert.equal(fs.readFileSync(path.join(dir, copias[0]), 'utf8'), '{ quebrado à mão');
+    assert.equal(fs.readFileSync(path.join(dir, '.constancia', 'backups', copias[0]), 'utf8'), '{ quebrado à mão');
     const disco = JSON.parse(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'));
     assert.deepEqual(disco.tarefas.map((t) => t.texto), ['antiga', 'nova']);
     assert.ok(logs.some((m) => m.includes(copias[0])), 'o log cita a cópia');
@@ -281,7 +281,7 @@ test('op que falha sobre dados.json quebrado não cria cópia nem mexe no arquiv
   try {
     escrever(dir, '{ quebrado');
     assert.throws(() => s.aplicar('adicionarTarefa', { texto: '', data: '2026-11-29' }), OpError);
-    assert.equal(fs.readdirSync(dir).some((n) => n.startsWith('dados.json.invalido-')), false);
+    assert.equal(fs.existsSync(path.join(dir, '.constancia', 'backups')), false);
     assert.equal(fs.readFileSync(path.join(dir, 'dados.json'), 'utf8'), '{ quebrado');
   } finally { s.fechar(); }
 });

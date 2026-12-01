@@ -16,7 +16,8 @@ const fetchFalso = async () => { throw new Error('offline'); };
 before(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-srv-'));
   fs.writeFileSync(path.join(dir, 'dados.json'), JSON.stringify(dadosIniciais(), null, 2));
-  fs.writeFileSync(path.join(dir, 'nota.md'), '# oi');
+  fs.mkdirSync(path.join(dir, 'documentos'));
+  fs.writeFileSync(path.join(dir, 'documentos', 'nota.md'), '# oi');
   srv = await criarServidor({ dataDir: dir, githubUser: 'x', nome: 'Fulana', port: 0, fetchFn: fetchFalso });
   base = srv.url.replace(/\/$/, '');
 });
@@ -84,7 +85,7 @@ test('docs: traversal 400, leitura, gravação 204', async () => {
   assert.equal(await l.text(), '# oi');
   const p = await fetch(base + '/api/doc?caminho=nota.md', { method: 'PUT', body: '# novo' });
   assert.equal(p.status, 204);
-  assert.equal(fs.readFileSync(path.join(dir, 'nota.md'), 'utf8'), '# novo');
+  assert.equal(fs.readFileSync(path.join(dir, 'documentos', 'nota.md'), 'utf8'), '# novo');
   const lista = await json(await fetch(base + '/api/docs'));
   assert.ok(lista.some((d) => d.caminho === 'nota.md'));
 });
@@ -102,8 +103,8 @@ test('foto: adiciona à galeria, seleciona, /fundo/<nome> serve; tipo inválido 
   assert.equal(a.fotos.length, 1);
   assert.match(a.fotos[0], /^fundo-[0-9a-f]{8}\.jpg$/);
   assert.equal(a.foto, a.fotos[0]);
-  assert.ok(fs.existsSync(path.join(dir, 'wallpaper', a.foto)));
-  assert.equal(fs.readdirSync(path.join(dir, 'wallpaper')).some((n) => n.endsWith('.tmp')), false);
+  assert.ok(fs.existsSync(path.join(dir, 'fotos', a.foto)));
+  assert.equal(fs.readdirSync(path.join(dir, 'fotos')).some((n) => n.endsWith('.tmp')), false);
   const f = await fetch(base + '/fundo/' + a.foto);
   assert.equal(f.status, 200);
   assert.equal(f.headers.get('content-type'), 'image/jpeg');
@@ -124,7 +125,7 @@ test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e prot
   assert.equal(a.foto, a.fotos.at(-1)); // a nova fica selecionada
   const [primeira, , ultima] = a.fotos.slice(-3);
   // nenhuma foto antiga foi apagada
-  for (const n of a.fotos) assert.ok(fs.existsSync(path.join(dir, 'wallpaper', n)));
+  for (const n of a.fotos) assert.ok(fs.existsSync(path.join(dir, 'fotos', n)));
   // miniatura por nome: cacheável; nome fora da galeria / com caminho -> 404
   const m = await fetch(base + '/fundo/' + primeira);
   assert.equal(m.status, 200);
@@ -145,7 +146,7 @@ test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e prot
   assert.equal(w.aparencia.troca, 'horaria');
   const f = await fetch(base + '/fundo/' + w.aparencia.fotoAtual);
   assert.equal(f.status, 200);
-  assert.deepEqual(Buffer.from(await f.arrayBuffer()), fs.readFileSync(path.join(dir, 'wallpaper', w.aparencia.fotoAtual)));
+  assert.deepEqual(Buffer.from(await f.arrayBuffer()), fs.readFileSync(path.join(dir, 'fotos', w.aparencia.fotoAtual)));
   await post('/api/op/definirAparencia', { troca: 'desligada' });
   // DELETE: protegido como as demais rotas de escrita
   const del = (nome, h = {}) => fetch(base + '/api/foto?nome=' + encodeURIComponent(nome), { method: 'DELETE', headers: h });
@@ -153,7 +154,7 @@ test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e prot
   assert.equal((await del('../dados.json')).status, 400);
   assert.equal((await del('nao-existe.png')).status, 400);
   assert.equal((await fetch(base + '/api/foto', { method: 'DELETE' })).status, 400);
-  assert.ok(fs.existsSync(path.join(dir, 'wallpaper', primeira)));
+  assert.ok(fs.existsSync(path.join(dir, 'fotos', primeira)));
   assert.ok(fs.existsSync(path.join(dir, 'dados.json')));
   // remove a selecionada (primeira): passa para a próxima da lista
   const lista = (await apar()).fotos;
@@ -161,7 +162,7 @@ test('galeria: várias fotos, /fundo/:nome, troca, DELETE, /api/wallpaper e prot
   assert.equal((await del(primeira)).status, 200);
   a = await apar();
   assert.equal(a.fotos.includes(primeira), false);
-  assert.equal(fs.existsSync(path.join(dir, 'wallpaper', primeira)), false);
+  assert.equal(fs.existsSync(path.join(dir, 'fotos', primeira)), false);
   assert.equal(a.foto, lista[idx + 1] ?? lista[idx - 1]);
   assert.ok(a.fotos.includes(ultima));
 });
@@ -175,7 +176,7 @@ test('galeria: limite de 30 fotos devolve 409', async () => {
   assert.equal(r.status, 409);
   assert.match((await json(r)).erro, /30/);
   assert.equal((await apar()).fotos.length, 30);
-  assert.equal(fs.readdirSync(path.join(dir, 'wallpaper')).length, 30);
+  assert.equal(fs.readdirSync(path.join(dir, 'fotos')).length, 30);
 });
 
 test('SSE envia retry e "mudou" após uma operação', async () => {
@@ -243,13 +244,13 @@ test('segurança: text/plain 415, Host 403, Origin 403, mesma origem ok, URL rui
   assert.equal((await fetch(base + '/api/op/%E0%A4%A', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 400);
 });
 
-test('inicialização: apaga fotos órfãs de wallpaper/ e mantém as da galeria', async () => {
+test('inicialização: apaga fotos órfãs de fotos/ e mantém as da galeria', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-orf-'));
   try {
     const dados = dadosIniciais();
     dados.aparencia = { fotos: ['fundo-aaaaaaaa.png'], foto: 'fundo-aaaaaaaa.png', escurecer: 0.45, troca: 'desligada' };
     fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dados));
-    const w = path.join(d, 'wallpaper');
+    const w = path.join(d, 'fotos');
     fs.mkdirSync(w);
     for (const n of ['fundo-aaaaaaaa.png', 'fundo-bbbbbbbb.jpg', 'fundo-cccccccc.webp', 'outro.txt']) fs.writeFileSync(path.join(w, n), 'x');
     const s = await criarServidor({ dataDir: d, githubUser: 'x', port: 0, fetchFn: fetchFalso });
@@ -264,11 +265,11 @@ for (const [rotulo, escrever] of [
   ['dados.json corrompido', (d) => fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado')],
   ['dados.json ausente', () => {}],
 ]) {
-  test(`inicialização: ${rotulo} não apaga fotos do wallpaper/`, async () => {
+  test(`inicialização: ${rotulo} não apaga fotos de fotos/`, async () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-orf2-'));
     try {
       escrever(d);
-      const w = path.join(d, 'wallpaper');
+      const w = path.join(d, 'fotos');
       fs.mkdirSync(w);
       fs.writeFileSync(path.join(w, 'fundo-aaaaaaaa.png'), 'x');
       const s = await criarServidor({ dataDir: d, githubUser: 'x', port: 0, fetchFn: fetchFalso });
@@ -322,31 +323,31 @@ test('githubUser vazio: o servidor não busca nada no GitHub', async () => {
   }
 });
 
-test('avisos do store vão para o painel-dev.log', async () => {
+test('avisos do store vão para .constancia/logs/constancia.log', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-log-'));
   try {
     fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado');
     const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
     await s.fechar();
-    assert.match(fs.readFileSync(path.join(d, 'painel-dev.log'), 'utf8'), /\[store\] dados\.json com erro/);
+    assert.match(fs.readFileSync(path.join(d, '.constancia', 'logs', 'constancia.log'), 'utf8'), /\[store\] dados\.json com erro/);
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
   }
 });
 
-test('inicialização com dados ok apaga *.tmp velhos da pasta de dados e de wallpaper/', async () => {
+test('inicialização com dados ok apaga *.tmp velhos da pasta de dados e de fotos/', async () => {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-tmp-'));
   try {
     fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dadosIniciais()));
     fs.writeFileSync(path.join(d, 'dados.json.tmp'), 'velho');
-    fs.writeFileSync(path.join(d, 'github-cache.json.tmp'), 'velho');
+    
     fs.writeFileSync(path.join(d, 'nota.md'), '# fica');
-    fs.mkdirSync(path.join(d, 'wallpaper'));
-    fs.writeFileSync(path.join(d, 'wallpaper', 'fundo-aaaaaaaa.png.tmp'), 'velho');
+    fs.mkdirSync(path.join(d, 'fotos'));
+    fs.writeFileSync(path.join(d, 'fotos', 'fundo-aaaaaaaa.png.tmp'), 'velho');
     const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
     await s.fechar();
     assert.deepEqual(fs.readdirSync(d).filter((n) => n.endsWith('.tmp')), []);
-    assert.deepEqual(fs.readdirSync(path.join(d, 'wallpaper')), []);
+    assert.deepEqual(fs.readdirSync(path.join(d, 'fotos')), []);
     assert.ok(fs.existsSync(path.join(d, 'nota.md')));
   } finally {
     fs.rmSync(d, { recursive: true, force: true });
@@ -381,5 +382,62 @@ test('pasta de dados inexistente: op e envio de foto dão 400 e a pasta não é 
     } finally { await s.fechar(); }
   } finally {
     fs.rmSync(pai, { recursive: true, force: true });
+  }
+});
+
+test('inicialização com dados ok migra o layout v1 e cria a estrutura nova', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-mig-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dadosIniciais()));
+    fs.writeFileSync(path.join(d, 'github-cache.json'), '{}');
+    fs.writeFileSync(path.join(d, 'painel-dev.log'), 'antigo\n');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.equal(fs.existsSync(path.join(d, 'github-cache.json')), false);
+    assert.equal(fs.existsSync(path.join(d, 'painel-dev.log')), false);
+    assert.ok(fs.existsSync(path.join(d, '.constancia', 'cache', 'github.json')));
+    assert.match(fs.readFileSync(path.join(d, '.constancia', 'logs', 'constancia.log'), 'utf8'), /^antigo\n/);
+    assert.ok(fs.existsSync(path.join(d, 'LEIA-ME.md')));
+    assert.ok(fs.existsSync(path.join(d, 'documentos')));
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('inicialização com dados.json quebrado não migra nem cria estrutura', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-mig2-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), '{ quebrado');
+    fs.writeFileSync(path.join(d, 'github-cache.json'), '{}');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    await s.fechar();
+    assert.ok(fs.existsSync(path.join(d, 'github-cache.json')));
+    assert.equal(fs.existsSync(path.join(d, 'LEIA-ME.md')), false);
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test('rotas de documentos usam documentos/ (ou docsDir)', async () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-docs-'));
+  const outros = fs.mkdtempSync(path.join(os.tmpdir(), 'painel-docs2-'));
+  try {
+    fs.writeFileSync(path.join(d, 'dados.json'), JSON.stringify(dadosIniciais()));
+    fs.mkdirSync(path.join(d, 'documentos'));
+    fs.writeFileSync(path.join(d, 'documentos', 'a.md'), '# a');
+    fs.writeFileSync(path.join(d, 'solto.md'), '# solto');
+    fs.writeFileSync(path.join(outros, 'b.md'), '# b');
+    const s = await criarServidor({ dataDir: d, githubUser: '', port: 0, fetchFn: fetchFalso });
+    try {
+      assert.equal(await (await fetch(s.url + 'api/doc?caminho=a.md')).text(), '# a');
+      assert.equal((await fetch(s.url + 'api/doc?caminho=solto.md')).status, 400);
+    } finally { await s.fechar(); }
+    const s2 = await criarServidor({ dataDir: d, docsDir: outros, githubUser: '', port: 0, fetchFn: fetchFalso });
+    try {
+      assert.equal(await (await fetch(s2.url + 'api/doc?caminho=b.md')).text(), '# b');
+    } finally { await s2.fechar(); }
+  } finally {
+    fs.rmSync(d, { recursive: true, force: true });
+    fs.rmSync(outros, { recursive: true, force: true });
   }
 });

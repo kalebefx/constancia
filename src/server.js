@@ -9,6 +9,7 @@ import { localDate, addDays, localIsoTimestamp } from './dates.js';
 import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio, normalizarAparencia, nomeDeFotoValido, MAX_FOTOS } from './ops.js';
 import { createStore } from './store.js';
 import { createGithub } from './github.js';
+import { caminhosDe, migrarLayout, garantirEstrutura } from './caminhos.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
 import { renomearComRetentativa } from './arquivos.js';
 
@@ -103,21 +104,37 @@ function servirEstatico(res, pathname) {
   servirArquivo(res, abs);
 }
 
-/** Linha no painel-dev.log da pasta de dados (o processo oculto não tem console). */
+/** Linha no .constancia/logs/constancia.log da pasta de dados (o processo oculto não tem console). */
 export function registrarNoLog(dataDir, msg) {
-  try { fs.appendFileSync(path.join(dataDir, 'painel-dev.log'), `${localIsoTimestamp()} ${msg}\n`); } catch { /* log nunca derruba */ }
+  try {
+    if (!fs.existsSync(dataDir)) return; // pasta errada: não inventa uma
+    const { log } = caminhosDe(dataDir);
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.appendFileSync(log, `${localIsoTimestamp()} ${msg}\n`);
+  } catch { /* log nunca derruba */ }
 }
 
-export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetchFn } = {}) {
+export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '', port, fetchFn } = {}) {
+  const caminhos = caminhosDe(dataDir, docsDir);
   const log = (msg) => registrarNoLog(dataDir, msg);
 
-  const store = createStore(dataDir, { log });
+  const store = createStore(dataDir, { log, backupsDir: caminhos.backups });
+  // Layout v1 -> v2 e pastas que faltam: só com dados.json carregado (pasta errada ou arquivo quebrado não são tocados).
+  if (!store.erro()) {
+    try {
+      const avisos = [];
+      const movidos = migrarLayout(dataDir, (m) => avisos.push(m));
+      for (const m of avisos) log(m); // depois da migração: o log antigo já está no lugar novo
+      if (movidos.length) log(`layout migrado: ${movidos.length} item(ns) movido(s) para a estrutura nova`);
+      garantirEstrutura(dataDir, docsDir);
+    } catch (e) { log(`aviso: migração/estrutura não concluída (${e.message})`); }
+  }
   // Limpeza no início, sem derrubar nada: fotos órfãs (sobra de um DELETE que falhou ou de uma queda)
   // e *.tmp velhos de gravações interrompidas.
   // Só roda se dados.json carregou bem (sem erro/ausente): senão a galeria parece vazia e apagaria tudo.
   try {
     if (store.erro()) throw new Error(`dados não carregados (${store.erro()})`);
-    const pasta = path.join(dataDir, 'wallpaper');
+    const pasta = caminhos.fotos;
     const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
     const apagar = (dir, n, oque) => {
       try { fs.rmSync(path.join(dir, n), { force: true }); } catch (e) { log(`aviso: ${oque} ${n} não apagado (${e.code || e.message})`); }
@@ -132,7 +149,7 @@ export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetch
   } catch (e) { log(`aviso: limpeza inicial não feita (${e.message})`); }
   const github = createGithub({
     user: githubUser,
-    cacheFile: path.join(dataDir, 'github-cache.json'),
+    cacheFile: caminhos.cacheGithub,
     fetchFn,
     log,
   });
@@ -176,7 +193,7 @@ export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetch
     if (normalizarAparencia(store.get().aparencia).fotos.length >= MAX_FOTOS) {
       throw new HttpErro(409, `A galeria já tem o máximo de ${MAX_FOTOS} fotos. Remova alguma antes de adicionar outra.`);
     }
-    const pasta = path.join(dataDir, 'wallpaper');
+    const pasta = caminhos.fotos;
     fs.mkdirSync(pasta, { recursive: true });
     const nome = `fundo-${randomBytes(4).toString('hex')}.${ext}`;
     const destino = path.join(pasta, nome);
@@ -196,7 +213,7 @@ export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetch
   function arquivoDaGaleria(nome) {
     if (typeof nome !== 'string' || !nomeDeFotoValido(nome)) return null;
     if (!normalizarAparencia(store.get().aparencia).fotos.includes(nome)) return null;
-    return path.join(dataDir, 'wallpaper', nome);
+    return path.join(caminhos.fotos, nome);
   }
 
   function removerFoto(url, res) {
@@ -204,7 +221,7 @@ export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetch
     if (!arquivoDaGaleria(nome)) throw new HttpErro(400, 'Foto não encontrada na galeria.');
     const dados = store.aplicar('removerFoto', { nome });
     try {
-      fs.rmSync(path.join(dataDir, 'wallpaper', nome), { force: true });
+      fs.rmSync(path.join(caminhos.fotos, nome), { force: true });
     } catch (e) {
       log(`aviso: não consegui apagar ${nome} (${e.code || e.message}); fica órfã até a próxima inicialização`);
     }
@@ -257,15 +274,15 @@ export function criarServidor({ dataDir, githubUser = '', nome = '', port, fetch
       const dados = store.aplicar(op, args && typeof args === 'object' ? args : {});
       return enviarJson(res, 200, { dados });
     }
-    if (metodo === 'GET' && pathname === '/api/docs') return enviarJson(res, 200, listarDocs(dataDir));
+    if (metodo === 'GET' && pathname === '/api/docs') return enviarJson(res, 200, listarDocs(caminhos.documentos));
     if (metodo === 'GET' && pathname === '/api/doc') {
-      const texto = lerDoc(dataDir, url.searchParams.get('caminho'));
+      const texto = lerDoc(caminhos.documentos, url.searchParams.get('caminho'));
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(texto);
     }
     if (metodo === 'PUT' && pathname === '/api/doc') {
       const buf = await lerCorpo(req, LIMITE_JSON * 4);
-      salvarDoc(dataDir, url.searchParams.get('caminho'), buf.toString('utf8'));
+      salvarDoc(caminhos.documentos, url.searchParams.get('caminho'), buf.toString('utf8'));
       res.writeHead(204);
       return res.end();
     }

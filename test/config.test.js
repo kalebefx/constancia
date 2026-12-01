@@ -29,6 +29,7 @@ test('sem env e sem config.json devolve os padrões (pasta na Área de Trabalho 
     port: 3000,
     githubUser: '',
     nome: '',
+    docsDir: '',
   });
 });
 
@@ -39,8 +40,8 @@ test('porta inválida cai no padrão 3000', () => {
 });
 
 test('config.json fornece valores e o env tem prioridade', () => {
-  const arq = configCom({ dataDir: 'D:\pasta', port: 3100, githubUser: 'fulano', nome: 'Maria Silva' });
-  assert.deepEqual(loadConfig({}, arq), { dataDir: 'D:\pasta', port: 3100, githubUser: 'fulano', nome: 'Maria Silva' });
+  const arq = configCom({ dataDir: 'D:\pasta', port: 3100, githubUser: 'fulano', nome: 'Maria Silva', docsDir: 'D:\\notas' });
+  assert.deepEqual(loadConfig({}, arq), { dataDir: 'D:\pasta', port: 3100, githubUser: 'fulano', nome: 'Maria Silva', docsDir: 'D:\\notas' });
   assert.equal(loadConfig({ PAINEL_DATA_DIR: 'E:\y' }, arq).dataDir, 'E:\y');
 });
 
@@ -57,4 +58,8 @@ test('nome e githubUser que não são texto viram vazio; espaços são aparados'
 test('config.json inválido é ignorado', () => {
   assert.equal(loadConfig({}, configCom('{ ruim')).port, 3000);
   assert.equal(loadConfig({}, configCom('[1,2]')).nome, '');
+});
+
+test('docsDir inválido (não texto) vira vazio', () => {
+  assert.equal(loadConfig({}, configCom({ docsDir: 42 })).docsDir, '');
 });

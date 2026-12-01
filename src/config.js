@@ -10,6 +10,7 @@ const padrao = () => ({
   port: 3000,
   githubUser: '', // vazio = bloco do GitHub desligado
   nome: '', // vazio = saudação sem nome
+  docsDir: '', // vazio = <dataDir>/documentos
 });
 
 function lerArquivo(caminho) {
@@ -34,5 +35,6 @@ export function loadConfig(env = process.env, caminho = join(RAIZ, 'config.json'
     port: Number.isInteger(port) && port > 0 && port < 65536 ? port : PADRAO.port,
     githubUser: texto(arq.githubUser),
     nome: texto(arq.nome).slice(0, 40),
+    docsDir: texto(arq.docsDir),
   };
 }

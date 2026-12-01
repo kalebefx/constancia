@@ -3,6 +3,7 @@ import path from 'node:path';
 import { OPS, OpError, normalizarAparencia } from './ops.js';
 import { localIsoTimestamp } from './dates.js';
 import { renomearComRetentativa } from './arquivos.js';
+import { caminhosDe } from './caminhos.js';
 
 const MSG_SUMIU = 'dados.json sumiu — a próxima ação recria o arquivo';
 const CARENCIA_SUMIU_MS = 1500;
@@ -52,6 +53,7 @@ function carimbo() {
 /**
  * Opções:
  * - `log(msg)`: recebe os avisos (o servidor passa o logger do painel-dev.log);
+ * - `backupsDir`: onde ficam as cópias do dados.json com erro (padrão .constancia/backups);
  * - `carenciaSumiuMs`: tolerância antes de avisar que o arquivo sumiu (rename atômico de editores);
  * - `intervaloObservarMs`: intervalo das novas tentativas de observar uma pasta que ainda não existe.
  */
@@ -59,6 +61,7 @@ export function createStore(dataDir, {
   log = (msg) => console.warn(msg),
   carenciaSumiuMs = CARENCIA_SUMIU_MS,
   intervaloObservarMs = INTERVALO_OBSERVAR_MS,
+  backupsDir = caminhosDe(dataDir).backups,
 } = {}) {
   const aviso = (msg) => { try { log(`[store] ${msg}`); } catch { /* log nunca derruba */ } };
   const MSG_AUSENTE = `dados.json não encontrado em ${dataDir} — confira o config.json ou rode npm run seed`;
@@ -116,12 +119,13 @@ export function createStore(dataDir, {
 
   // Guarda o arquivo quebrado (editado à mão) antes de gravar por cima: nada se perde.
   function guardarCopia(conteudo) {
+    try { fs.mkdirSync(backupsDir, { recursive: true }); } catch { /* o writeFileSync abaixo reporta */ }
     const baseNome = `dados.json.invalido-${carimbo()}`;
     for (let i = 1; i < 100; i++) {
       const nome = i === 1 ? baseNome : `${baseNome}-${i}`;
       try {
-        fs.writeFileSync(path.join(dataDir, nome), conteudo, { flag: 'wx' });
-        aviso(`dados.json estava com erro; cópia guardada em ${nome} antes de gravar por cima`);
+        fs.writeFileSync(path.join(backupsDir, nome), conteudo, { flag: 'wx' });
+        aviso(`dados.json estava com erro; cópia guardada em .constancia/backups/${nome} antes de gravar por cima`);
         return;
       } catch (e) {
         if (e.code === 'EEXIST') continue;
