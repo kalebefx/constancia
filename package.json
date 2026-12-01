@@ -7,7 +7,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/OWNER/constancia.git"
+    "url": "https://github.com/kalebefx/wallpaper-Interativo"
   },
   "bin": {
     "constancia": "scripts/constancia.js"
@@ -18,6 +18,6 @@
     "seed": "node scripts/seed.js"
   },
   "engines": {
-    "node": ">=24"
+    "node": ">=22"
   }
 }

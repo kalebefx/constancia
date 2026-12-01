@@ -34,7 +34,7 @@ O instalador:
 - confere o Node (e oferece `winget install OpenJS.NodeJS.LTS`, perguntando antes);
 - cria o atalho **Constância (servidor)** na inicialização do Windows, para o servidor subir sozinho e escondido;
 - cria o atalho **Constância** no Menu Iniciar com a tecla global **`Ctrl+Alt+P`**, que abre o painel numa janela de app do Edge (ou no navegador padrão, se não houver Edge);
-- cria o comando `constancia` em `%LOCALAPPDATA%\Constancia\bin` e **pergunta** se pode pôr essa pasta no PATH do seu usuário (`-SemPath` pula essa pergunta);
+- cria o comando `constancia` em `$env:LOCALAPPDATA\Constancia\bin` e **pergunta** se pode pôr essa pasta no PATH do seu usuário (`-SemPath` pula essa pergunta);
 - sobe o servidor, abre o painel e mostra os passos do Lively.
 
 Opções: `-Simular` (só mostra), `-Remover` (desfaz tudo), `-SemPath`.
@@ -120,7 +120,7 @@ constancia fechei #meuapp --resumo "login pronto" --progresso 40 --nota "falta o
 - `--json` troca a saída por JSON, para scripts e ferramentas.
 - `constancia feito` nunca adivinha: se o trecho casar com zero ou mais de uma tarefa, ele lista os candidatos com o id e sai com erro.
 
-Se você não pôs a pasta no PATH durante a instalação, chame pelo caminho completo (`%LOCALAPPDATA%\Constancia\bin\constancia.cmd`) ou rode a instalação de novo e responda `s`.
+Se você não pôs a pasta no PATH durante a instalação, chame pelo caminho completo (`& "$env:LOCALAPPDATA\Constancia\bin\constancia.cmd"` no PowerShell) ou rode a instalação de novo e responda `s`.
 
 ## Sistemas
 

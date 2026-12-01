@@ -13,6 +13,7 @@ param(
   [string]$Repositorio = ''
 )
 $ErrorActionPreference = 'Stop'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
 
 $raiz = $PSScriptRoot
 $vbs = Join-Path $raiz 'scripts\iniciar-oculto.vbs'
@@ -62,7 +63,7 @@ if ($ehGit) {
     try {
       $pkg = Get-Content -LiteralPath (Join-Path $raiz 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
       if ($pkg.repository -is [string]) { $u = $pkg.repository } else { $u = [string]$pkg.repository.url }
-      if ($u -match 'github\.com[/:]([^/]+/[^/.]+)') { $Repositorio = $Matches[1] }
+      if ($u -match 'github\.com[/:]([^/]+/[^/]+?)(?:\.git)?/?$') { $Repositorio = $Matches[1] }
     } catch { }
   }
   if (-not $Repositorio -or $Repositorio -match '^OWNER/') {
@@ -85,6 +86,12 @@ if ($ehGit) {
       $origem = Get-ChildItem -LiteralPath $extraido -Directory | Select-Object -First 1
       if (-not $origem -or -not (Test-Path -LiteralPath (Join-Path $origem.FullName 'src\server.js'))) { throw 'O zip baixado nao parece o Constancia.' }
       Stop-Servidor
+      # Remove o que foi apagado na nova versao, so dentro das pastas de codigo (nunca dados nem config).
+      foreach ($sub in @('src', 'public', 'scripts')) {
+        $velha = Join-Path $raiz $sub
+        $nova = Join-Path $origem.FullName $sub
+        if ((Test-Path -LiteralPath $velha) -and (Test-Path -LiteralPath $nova)) { Remove-Item -LiteralPath $velha -Recurse -Force }
+      }
       foreach ($item in (Get-ChildItem -LiteralPath $origem.FullName -Force)) {
         if ($item.Name -in @('config.json', '.git', 'node_modules')) { continue }
         Copy-Item -LiteralPath $item.FullName -Destination $raiz -Recurse -Force

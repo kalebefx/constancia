@@ -12,19 +12,24 @@ Obrigado por querer ajudar! Este guia é curto de propósito.
 
 ## Rodando em desenvolvimento
 
-```
-git clone <url do repositório>
-cd constancia
-npm run seed     # dados de exemplo (precisa de um config.json; veja o README)
+```powershell
+git clone https://github.com/kalebefx/wallpaper-Interativo
+cd wallpaper-Interativo
 npm start        # http://127.0.0.1:3000/painel/
 npm test         # node --test
 ```
 
+Na primeira vez o servidor sobe em "modo configuração" e o painel abre o assistente de boas-vindas (escolha "começar com exemplo"). Se preferir, crie o `config.json` à mão, na raiz do projeto, e rode `npm run seed` para gravar os dados de exemplo:
+
+```json
+{ "dataDir": "C:/temp/constancia-teste", "port": 3990, "githubUser": "", "nome": "Teste" }
+```
+
 Use uma pasta de dados de teste (`PAINEL_DATA_DIR`) e outra porta (`PAINEL_PORT`) para não misturar com seus dados reais:
 
-```
-set PAINEL_DATA_DIR=C:\temp\constancia-teste
-set PAINEL_PORT=3990
+```powershell
+$env:PAINEL_DATA_DIR = 'C:\temp\constancia-teste'
+$env:PAINEL_PORT = '3990'
 npm start
 ```
 

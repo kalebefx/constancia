@@ -139,24 +139,28 @@ if (-not $Simular) {
 
 # 4. Comando constancia
 Write-Host '[4/6] Comando "constancia" no terminal'
-$conteudoCmd = "@echo off`r`nnode `"$raiz\scripts\constancia.js`" %*`r`n"
+# Gerado a partir do modelo scripts\constancia.cmd (so troca o caminho relativo pelo absoluto).
+$modelo = [System.IO.File]::ReadAllText((Join-Path $raiz 'scripts\constancia.cmd'))
+$conteudoCmd = $modelo.Replace('%~dp0constancia.js', "$raiz\scripts\constancia.js")
 Say "Criaria o comando: $cmdDestino (chama node `"$raiz\scripts\constancia.js`")"
 if (-not $Simular) {
   New-Item -ItemType Directory -Force -Path $pastaBin | Out-Null
-  [System.IO.File]::WriteAllText($cmdDestino, $conteudoCmd, (New-Object System.Text.UTF8Encoding($false)))
+  # O cmd.exe le o .cmd na pagina de codigo OEM: acentos no caminho exigem essa codificacao.
+  $oem = [System.Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+  [System.IO.File]::WriteAllText($cmdDestino, $conteudoCmd, $oem)
   Write-Host "  Criado: $cmdDestino"
 }
 if ($SemPath) {
   Write-Host "  -SemPath: o PATH nao sera alterado. Chame o comando por $cmdDestino."
 } else {
-  $pathUsuario = [Environment]::GetEnvironmentVariable('Path', 'User')
+  $pathUsuario = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
   $jaTem = $false
   if ($pathUsuario) { foreach ($p in ($pathUsuario -split ';')) { if ($p.TrimEnd('\') -ieq $pastaBin.TrimEnd('\')) { $jaTem = $true } } }
   if ($jaTem) { Write-Host '  A pasta do comando ja esta no PATH.' }
   elseif ($Simular) { Say "Perguntaria (s/n) se pode acrescentar ao PATH do usuario: $pastaBin" }
   elseif (Perguntar "  Posso acrescentar $pastaBin ao PATH do seu usuario? Assim 'constancia' funciona em qualquer terminal novo.") {
     if ($pathUsuario) { $novo = $pathUsuario.TrimEnd(';') + ';' + $pastaBin } else { $novo = $pastaBin }
-    [Environment]::SetEnvironmentVariable('Path', $novo, 'User')
+    Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $novo -Type ExpandString
     Write-Host '  PATH atualizado. Abra um terminal novo para usar "constancia".'
   } else { Write-Host '  PATH nao alterado.' }
 }
@@ -164,9 +168,16 @@ if ($SemPath) {
 # 5. Servidor
 Write-Host '[5/6] Iniciando o servidor e abrindo o painel'
 if ($Simular) {
-  Say "Iniciaria o servidor (oculto), esperaria responder em http://127.0.0.1:$porta/api/saude e abriria $urlPainel"
+  Say "Reiniciaria o servidor se ja estiver rodando, iniciaria (oculto), esperaria responder em http://127.0.0.1:$porta/api/saude e abriria $urlPainel"
 } else {
   $url = "http://127.0.0.1:$porta/api/saude"
+  # Se ja ha um servidor (talvez de versao antiga) nessa porta, para antes de subir o novo.
+  try {
+    if ((Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2).StatusCode -eq 200) {
+      foreach ($c in (Get-NetTCPConnection -LocalPort $porta -State Listen -ErrorAction SilentlyContinue)) { Stop-Process -Id $c.OwningProcess -Force -ErrorAction SilentlyContinue }
+      Start-Sleep -Seconds 1
+    }
+  } catch { }
   Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`""
   $ok = $false
   for ($i = 0; $i -lt 15 -and -not $ok; $i++) {

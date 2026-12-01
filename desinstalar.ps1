@@ -46,7 +46,7 @@ foreach ($a in $atalhos) {
 }
 
 # 2. Comando e PATH
-$pathUsuario = [Environment]::GetEnvironmentVariable('Path', 'User')
+$pathUsuario = (Get-Item 'HKCU:\Environment').GetValue('Path', '', 'DoNotExpandEnvironmentNames')
 $partes = @()
 $tinha = $false
 if ($pathUsuario) {
@@ -57,7 +57,7 @@ if ($pathUsuario) {
 }
 if ($tinha) {
   Say "Tiraria $pastaBin do PATH do usuario"
-  if (-not $Simular) { [Environment]::SetEnvironmentVariable('Path', ($partes -join ';'), 'User'); Write-Host 'PATH do usuario atualizado.' }
+  if (-not $Simular) { Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value ($partes -join ';') -Type ExpandString; Write-Host 'PATH do usuario atualizado.' }
 } else { Write-Host 'A pasta do comando nao estava no PATH (ok).' }
 if (Test-Path -LiteralPath $pastaApp) {
   Say "Apagaria a pasta do comando: $pastaApp"
@@ -79,7 +79,8 @@ if ($Simular) {
 
 # 4. Dados
 $dados = $null
-if ($cfg -and $cfg.dataDir) { $dados = [string]$cfg.dataDir }
+if ($env:PAINEL_DATA_DIR) { $dados = $env:PAINEL_DATA_DIR }
+elseif ($cfg -and $cfg.dataDir) { $dados = [string]$cfg.dataDir }
 if ($dados -and (Test-Path -LiteralPath $dados)) {
   Write-Host ''
   Write-Host "Seus dados ficam em: $dados"
