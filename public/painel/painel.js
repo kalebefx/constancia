@@ -8,6 +8,7 @@ import * as projetos from './abas/projetos.js';
 import * as metas from './abas/metas.js';
 import * as documentos from './abas/documentos.js';
 import * as aparencia from './abas/aparencia.js';
+import * as boasVindas from './abas/boas-vindas.js';
 import * as semana from './abas/semana.js';
 import * as captura from './captura.js';
 
@@ -279,7 +280,8 @@ function iniciar() {
   mudarRota({ inicial: true });
   carregarConfig();
   recarregar();
-  conectar();
+  // primeiro uso (sem config.json): abre o assistente de boas-vindas e não liga o tempo real
+  boasVindas.iniciar().then((pendente) => { if (!pendente) conectar(); });
 }
 
 iniciar();

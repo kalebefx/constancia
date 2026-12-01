@@ -4,9 +4,10 @@ import {
   chipContagem, diasEntre, fmtCurto, dataValida, abrirDialogo, trocarConteudo, agendar, campoData, blurDoUsuario,
 } from '../ui.js';
 import {
-  estado, executar, aoMudar, progressoDe, proximaMetaDe, projetoPorId, corDe, CORES, STATUS, TIPOS,
+  estado, executar, aoMudar, progressoDe, proximaMetaDe, projetoPorId, corDe, CORES, STATUS, TIPOS, FASES, api,
 } from '../estado.js';
 import { ponto, badgeStatus, linhaTarefa } from '../componentes.js';
+import { iconeExtra } from './boas-vindas.js';
 
 let redesenhar = () => {};
 let filtro = 'ativo';
@@ -17,6 +18,12 @@ let pendenteAbrir = null;
 let editandoEtapa = null;
 let notaEnviada = null;
 let notaSalvaEm = 0;
+let ativo = false; // aba Projetos na tela
+let aoVivo = {}; // projetoId -> status ao vivo do sistema (GET /api/sistemas)
+let assinaturaVivo = '';
+let ultimaBusca = 0;
+let sisNovo = null; // { id, descricao, fase }: formulário de "virar sistema" aberto, ainda não salvo
+let urlNova = null; // id do projeto com um campo de endereço vazio aberto
 
 const FILTROS = [
   ['ativo', 'Ativos'],
@@ -28,7 +35,15 @@ const FILTROS = [
 
 export function iniciar(ctx) {
   redesenhar = ctx.redesenhar;
+  // status ao vivo dos sistemas e o "commit há 2h" andam sozinhos: confere de minuto em minuto
+  setInterval(() => {
+    if (!ativo && !drawerId) return;
+    buscarAoVivo();
+    if (ativo && estado.dados.projetos.some((p) => p.sistema)) redesenhar();
+  }, 60_000);
   aoMudar(() => {
+    // primeira carga (ou dados novos depois de um tempo): busca o status ao vivo
+    if ((ativo || drawerId) && Date.now() - ultimaBusca > 15_000) buscarAoVivo();
     if (pendenteAbrir && estado.carregado) {
       const id = pendenteAbrir;
       pendenteAbrir = null;
@@ -41,10 +56,89 @@ export function iniciar(ctx) {
 }
 
 export function aoEntrar(sub) {
+  ativo = true;
+  buscarAoVivo();
   if (!sub) return;
   if (!estado.carregado) { pendenteAbrir = sub; return; }
   if (sub === 'novo') novoProjeto();
   else abrirProjeto(sub);
+}
+
+export function aoSair() {
+  ativo = false;
+}
+
+// ---------- sistemas: status ao vivo ----------
+
+async function buscarAoVivo() {
+  if (!estado.carregado || estado.configurar || !estado.dados.projetos.some((p) => p.sistema)) return;
+  ultimaBusca = Date.now();
+  try {
+    const r = await api.sistemas();
+    const novo = r && r.sistemas && typeof r.sistemas === 'object' ? r.sistemas : {};
+    const ass = JSON.stringify(novo);
+    if (ass === assinaturaVivo) return;
+    assinaturaVivo = ass;
+    aoVivo = novo;
+    if (ativo) redesenhar();
+    if (drawerId) desenharDrawer();
+  } catch { /* sem servidor: mantém o último status */ }
+}
+
+/** Depois de mudar endereços/repositório o servidor checa na hora: busca de novo logo em seguida. */
+function buscarAoVivoLogo() {
+  setTimeout(buscarAoVivo, 1500);
+  setTimeout(buscarAoVivo, 6000);
+}
+
+function tempoDesde(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `há ${hr}h`;
+  const d = Math.round(hr / 24);
+  if (d < 30) return `há ${d}d`;
+  const m = Math.round(d / 30);
+  if (m < 12) return `há ${m} ${m === 1 ? 'mês' : 'meses'}`;
+  const a = Math.round(m / 12);
+  return `há ${a} ${a === 1 ? 'ano' : 'anos'}`;
+}
+
+function hostDe(u) {
+  try { return new URL(u).host; } catch { return u; }
+}
+
+/** { cor: 'ok'|'dev'|'fora'|'neutro', texto } do mesmo jeito do wallpaper ("online · 140 ms · commit há 2h"). */
+function statusSistema(p) {
+  const s = p.sistema;
+  if (!s) return null;
+  const v = aoVivo[p.id] || { estado: 'verificando' };
+  const partes = [];
+  let cor = 'neutro';
+  if (s.urls.length) {
+    if (v.estado === 'online') { cor = 'ok'; partes.push(`online${Number.isFinite(v.ms) ? ` · ${v.ms} ms` : ''}`); }
+    else if (v.estado === 'local') { cor = 'ok'; partes.push('local'); }
+    else if (v.estado === 'fora') { cor = 'fora'; partes.push(`fora do ar${v.falhaEm ? ` · ${hostDe(v.falhaEm)}` : ''}`); }
+    else partes.push('verificando…');
+  } else {
+    cor = s.fase === 'producao' ? 'ok' : s.fase === 'ideia' ? 'neutro' : 'dev';
+    partes.push(FASES[s.fase].curto);
+    const g = p.progresso;
+    const f = Number(g.feitos) || 0;
+    if (g.tipo === 'contagem' && (s.fase === 'dev' || s.fase === 'beta') && !(f >= Number(g.total))) partes.push(`S${String(f + 1).padStart(2, '0')}`);
+  }
+  const c = v.commitEm ? tempoDesde(v.commitEm) : null;
+  if (c) partes.push(`commit ${c}`);
+  return { cor, texto: partes.join(' · ') };
+}
+
+function pilulaStatus(p) {
+  const st = statusSistema(p);
+  if (!st) return null;
+  return h('span', { class: `sis-status sis-${st.cor}` }, h('span', { class: 'sis-ponto', 'aria-hidden': 'true' }), st.texto);
 }
 
 // ---------- ações ----------
@@ -145,8 +239,13 @@ export async function novoProjeto(statusInicial = 'ativo') {
   if (!ok) return;
   const novo = estado.dados.projetos.find((p) => !antes.has(p.id));
   filtro = v.status;
-  if (!location.hash.startsWith('#projetos')) location.hash = '#projetos';
-  else redesenhar();
+  // vindo de outra aba: a rota #projetos/<id> troca de aba e abre a gaveta depois da troca
+  // (abrir direto aqui seria fechado pela troca de aba, que chega depois no hashchange)
+  if (!location.hash.startsWith('#projetos')) {
+    location.hash = novo ? `#projetos/${encodeURIComponent(novo.id)}` : '#projetos';
+    return;
+  }
+  redesenhar();
   if (novo) abrirProjeto(novo.id);
 }
 
@@ -161,6 +260,11 @@ function cartao(p) {
       h('h3', { class: 'proj-card-nome' },
         h('button', { type: 'button', class: 'proj-card-link', 'data-k': `pc-${p.id}`, onclick: () => abrirProjeto(p.id) }, p.nome)),
       p.status !== 'ativo' ? badgeStatus(p.status) : null),
+    p.sistema
+      ? h('div', { class: 'proj-card-sis' },
+        h('span', { class: 'proj-card-sis-desc' }, iconeExtra('servidor', 14), h('span', { text: p.sistema.descricao || 'sistema' })),
+        pilulaStatus(p))
+      : null,
     p.status === 'ideia'
       ? h('p', { class: 'proj-card-nota', text: p.nota || 'Uma ideia guardada pra depois.' })
       : h('div', { class: 'proj-card-prog' },
@@ -306,6 +410,226 @@ function blocoNota(p) {
       onblur: (e) => { if (blurDoUsuario(e.target)) salvarNota(p.id, e.target.value); },
     }),
     h('p', { class: `salvo ${recente ? 'on' : ''}`, 'aria-live': 'polite' }, recente ? [icone('check', 14), 'salvo'] : null));
+}
+
+// ----- sistema (site, app ou API ligado ao projeto) -----
+
+const RE_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const MAX_URLS = 3;
+
+/** Formato aceito pela operação (sem campos vazios). */
+function sistemaParaOp(s) {
+  const o = { descricao: s.descricao, fase: s.fase, noWallpaper: s.noWallpaper === true };
+  if (s.urls?.length) o.urls = [...s.urls];
+  if (s.repo) o.repo = s.repo;
+  return o;
+}
+
+function urlValida(u) {
+  try {
+    const x = new URL(u);
+    return (x.protocol === 'http:' || x.protocol === 'https:') && !x.username && !x.password && u.length <= 2000;
+  } catch { return false; }
+}
+
+/** "dono/nome", um link do GitHub ou "git@github.com:dono/nome.git" -> "dono/nome". */
+function limparRepo(bruto) {
+  let r = String(bruto || '').trim();
+  const m = r.match(/github\.com[/:]([^/\s]+)\/([^/\s?#]+)/i);
+  if (m) r = `${m[1]}/${m[2]}`;
+  return r.replace(/\.git$/i, '').replace(/\/+$/, '');
+}
+
+function salvarSistema(id, mudanca, msg) {
+  const p = projetoPorId(id);
+  if (!p?.sistema) return Promise.resolve(false);
+  const antes = sistemaParaOp(p.sistema);
+  const novo = sistemaParaOp({ ...p.sistema, ...mudanca });
+  if (JSON.stringify(novo) === JSON.stringify(antes)) return Promise.resolve(true);
+  const r = executar('editarProjeto', { id, campos: { sistema: novo } }, {
+    msg, desfazer: [['editarProjeto', { id, campos: { sistema: antes } }]],
+  });
+  if ('urls' in mudanca || 'repo' in mudanca) buscarAoVivoLogo();
+  return r;
+}
+
+async function criarSistema(p) {
+  const descricao = (sisNovo?.descricao || '').trim();
+  if (!descricao) {
+    toast('Escreva uma descrição curta (ex.: “gestão de rotina”).', { erro: true });
+    drawerHost.querySelector('[data-k="pd-sis-desc"]')?.focus();
+    return;
+  }
+  const sistema = { descricao, fase: sisNovo.fase, noWallpaper: true };
+  const ok = await executar('editarProjeto', { id: p.id, campos: { sistema } }, {
+    msg: 'Pronto, agora é um sistema. Coloque o endereço para saber se está no ar.',
+    desfazer: [['editarProjeto', { id: p.id, campos: { sistema: null } }]],
+  });
+  if (ok) {
+    sisNovo = null;
+    desenharDrawer();
+    buscarAoVivoLogo();
+  }
+}
+
+function desligarSistema(p) {
+  if (!p.sistema) { sisNovo = null; desenharDrawer(); return; }
+  executar('editarProjeto', { id: p.id, campos: { sistema: null } }, {
+    msg: 'Este projeto não é mais um sistema.',
+    desfazer: [['editarProjeto', { id: p.id, campos: { sistema: sistemaParaOp(p.sistema) } }]],
+  });
+}
+
+function seletorFase(atual, aoEscolher) {
+  return h('div', { class: 'seg sis-fases', role: 'group', 'aria-label': 'Fase do sistema' },
+    Object.entries(FASES).map(([k, f]) => h('button', {
+      type: 'button', class: 'seg-btn', 'aria-pressed': String(atual === k), 'data-k': `pd-sis-fase-${k}`, title: f.explica,
+      onclick: () => aoEscolher(k),
+    }, f.nome)));
+}
+
+/** Lê os campos de endereço da gaveta, valida e salva a lista (vazios são ignorados). */
+function salvarUrlsDaTela(p) {
+  const campos = [...drawerHost.querySelectorAll('[data-sis-url]')];
+  // "meusite.com" vira "https://meusite.com" (quem está começando quase nunca digita o protocolo)
+  for (const el of campos) {
+    const v = el.value.trim();
+    if (v && !/^[a-z][a-z0-9+.-]*:\/\//i.test(v) && /^[\w.-]+(:\d+)?(\/\S*)?$/.test(v)) {
+      el.value = /^(localhost|127\.)/i.test(v) ? `http://${v}` : `https://${v}`;
+    }
+  }
+  const urls = campos.map((el) => el.value.trim()).filter(Boolean);
+  const ruim = urls.find((u) => !urlValida(u));
+  if (ruim) {
+    toast(`Endereço inválido: ${ruim}. Use o endereço completo, começando com http:// ou https://.`, { erro: true });
+    return;
+  }
+  if (new Set(urls).size !== urls.length) { toast('Esse endereço já está na lista.', { erro: true }); return; }
+  const atual = projetoPorId(p.id)?.sistema?.urls || [];
+  if (JSON.stringify(urls) === JSON.stringify(atual)) {
+    if (urlNova === p.id && !campos.some((el) => el.dataset.sisUrl === 'novo' && el.value.trim())) { urlNova = null; desenharDrawer(); }
+    return;
+  }
+  urlNova = null;
+  salvarSistema(p.id, { urls }, urls.length > atual.length ? 'Endereço adicionado. A checagem começa agora.' : 'Endereços atualizados.');
+}
+
+function campoUrl(p, valor, i) {
+  const novo = i === null;
+  const input = h('input', {
+    class: 'input input-sm sis-url', type: 'url', value: valor, inputmode: 'url', spellcheck: 'false', autocomplete: 'off',
+    placeholder: 'https://meu-site.com', maxlength: 2000,
+    'aria-label': novo ? 'Novo endereço' : `Endereço ${i + 1}`,
+    'data-sis-url': novo ? 'novo' : String(i),
+    ...(novo ? { 'data-draft': `pd-sis-url-novo:${p.id}` } : { 'data-k': `pd-sis-url-${i}` }),
+    onchange: (e) => { if (blurDoUsuario(e.target)) salvarUrlsDaTela(p); },
+    onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+  });
+  return h('li', { class: 'sis-url-linha' },
+    iconeExtra('globo', 15),
+    input,
+    novo
+      ? botaoIcone('x', 'Cancelar endereço novo', () => { urlNova = null; desenharDrawer(); })
+      : botaoIcone('lixo', `Remover o endereço ${valor}`, () => {
+        const urls = p.sistema.urls.filter((_, j) => j !== i);
+        salvarSistema(p.id, { urls }, 'Endereço removido.');
+      }, { class: 'btn-icone-perigo' }));
+}
+
+function blocoSistema(p) {
+  const s = p.sistema;
+  const rascunho = !s && sisNovo?.id === p.id ? sisNovo : null;
+  const ligado = !!s || !!rascunho;
+  const chave = h('div', { class: 'switch-linha' },
+    h('button', {
+      type: 'button', role: 'switch', class: 'switch', 'aria-checked': String(ligado), 'data-k': 'pd-sis',
+      onclick: () => {
+        if (s) desligarSistema(p);
+        else if (rascunho) { sisNovo = null; desenharDrawer(); }
+        else {
+          sisNovo = { id: p.id, descricao: '', fase: 'dev' };
+          desenharDrawer();
+          drawerHost.querySelector('[data-k="pd-sis-desc"]')?.focus();
+        }
+      },
+    }, h('span', { class: 'switch-trilho', 'aria-hidden': 'true' }, h('span', { class: 'switch-bola' })), 'É um sistema (site, app ou API)'));
+  const ajuda = 'Para projetos que viram um site, app ou API. O painel e o wallpaper mostram se ele está no ar e há quanto tempo foi o último commit.';
+
+  if (!ligado) {
+    return secao('Sistema', ajuda, chave,
+      h('p', { class: 'card-sub', text: 'Ligue se este projeto é algo que roda: você acompanha se está no ar sem abrir o navegador.' }));
+  }
+
+  if (rascunho) {
+    return secao('Sistema', ajuda, chave,
+      h('div', { class: 'sis-novo' },
+        campo('Descrição curta', h('input', {
+          class: 'input', value: rascunho.descricao, maxlength: 60, placeholder: 'Ex.: gestão de rotina', 'data-k': 'pd-sis-desc', autocomplete: 'off',
+          oninput: (e) => { rascunho.descricao = e.target.value; },
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); criarSistema(p); } },
+        }), 'aparece como “Nome · descrição”'),
+        h('div', { class: 'campo' },
+          h('span', { class: 'campo-rot', text: 'Em que fase está?' }),
+          seletorFase(rascunho.fase, (k) => { rascunho.fase = k; desenharDrawer(); })),
+        h('div', { class: 'sis-novo-acoes' },
+          h('button', { type: 'button', class: 'btn btn-pri btn-sm', 'data-k': 'pd-sis-criar', onclick: () => criarSistema(p) }, icone('check', 15), 'Salvar sistema'),
+          h('span', { class: 'nota-rodape', text: 'Endereços e repositório você coloca em seguida.' }))));
+  }
+
+  const podeMais = s.urls.length + (urlNova === p.id ? 1 : 0) < MAX_URLS;
+  return secao('Sistema', ajuda, chave,
+    h('div', { class: 'sis-painel' },
+      h('div', { class: 'sis-vivo' },
+        pilulaStatus(p),
+        h('span', { class: 'sis-vivo-nota', text: s.urls.length ? 'checado a cada 5 min' : 'sem endereço: mostra a fase' })),
+      h('div', { class: 'form-linha' },
+        campo('Descrição curta', h('input', {
+          class: 'input', value: s.descricao, maxlength: 60, placeholder: 'Ex.: gestão de rotina', 'data-k': 'pd-sis-desc', autocomplete: 'off',
+          onchange: (e) => {
+            if (!blurDoUsuario(e.target)) return;
+            const v = e.target.value.trim();
+            if (!v) { e.target.value = s.descricao; toast('A descrição não pode ficar vazia.', { erro: true }); return; }
+            salvarSistema(p.id, { descricao: v }, 'Descrição atualizada.');
+          },
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+        }))),
+      h('div', { class: 'campo' },
+        h('span', { class: 'campo-rot', text: 'Fase' }),
+        seletorFase(s.fase, (k) => salvarSistema(p.id, { fase: k }, `Fase: ${FASES[k].nome.toLowerCase()}.`))),
+      h('div', { class: 'campo' },
+        h('span', { class: 'campo-rot' }, 'Endereços para checar', h('span', { class: 'campo-ajuda', text: ` · até ${MAX_URLS}` }),
+          dica('O Constância abre cada endereço a cada 5 minutos. Todos respondendo = online. Endereços 127.0.0.1 ou localhost aparecem como “local”. Ex.: o site e a API.')),
+        s.urls.length || urlNova === p.id
+          ? h('ul', { class: 'sis-urls' }, s.urls.map((u, i) => campoUrl(p, u, i)), urlNova === p.id ? campoUrl(p, '', null) : null)
+          : h('p', { class: 'card-sub', text: 'Nenhum endereço ainda. Sem endereço, o status mostra a fase.' }),
+        podeMais ? h('button', {
+          type: 'button', class: 'btn btn-sec btn-sm sis-add', 'data-k': 'pd-sis-url-add',
+          onclick: () => { urlNova = p.id; desenharDrawer(); drawerHost.querySelector('[data-sis-url="novo"]')?.focus(); },
+        }, icone('mais', 15), 'Adicionar endereço') : null),
+      campo('Repositório no GitHub', h('div', { class: 'sis-repo' },
+        h('span', { class: 'sis-repo-ic', 'aria-hidden': 'true' }, iconeExtra('github', 15)),
+        h('input', {
+          class: 'input', value: s.repo, placeholder: 'dono/nome', spellcheck: 'false', autocomplete: 'off', 'data-k': 'pd-sis-repo', maxlength: 200,
+          'aria-label': 'Repositório no GitHub (dono/nome)',
+          onchange: (e) => {
+            if (!blurDoUsuario(e.target)) return;
+            const r = limparRepo(e.target.value);
+            if (r && (!RE_REPO.test(r) || r.split('/').some((x) => x.startsWith('.')))) {
+              toast('Use o formato dono/nome (ou cole o link do repositório).', { erro: true });
+              e.target.value = s.repo;
+              return;
+            }
+            e.target.value = r;
+            salvarSistema(p.id, { repo: r }, r ? 'Repositório salvo. O último commit aparece em instantes.' : 'Repositório removido.');
+          },
+          onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } },
+        })), 'opcional, só públicos'),
+      h('div', { class: 'switch-linha' },
+        h('button', {
+          type: 'button', role: 'switch', class: 'switch', 'aria-checked': String(s.noWallpaper), 'data-k': 'pd-sis-wall',
+          onclick: () => salvarSistema(p.id, { noWallpaper: !s.noWallpaper }, s.noWallpaper ? 'Sai da faixa de sistemas do wallpaper.' : 'Agora aparece na faixa de sistemas do wallpaper.'),
+        }, h('span', { class: 'switch-trilho', 'aria-hidden': 'true' }, h('span', { class: 'switch-bola' })), 'Mostrar na faixa de sistemas do wallpaper'),
+        dica('A faixa mostra até 4 sistemas, logo abaixo da grade de constância.'))));
 }
 
 // ----- progresso -----
@@ -534,18 +858,18 @@ function blocoProgresso(p) {
     editor(p));
 }
 
-// ----- metas -----
+// ----- prazos (os dados continuam em `prazos`; as funções exportadas mantêm o nome antigo) -----
 
 export async function editarMeta(p, pr) {
   const inT = h('input', { class: 'input', value: pr.texto, maxlength: 200, autofocus: true });
   const inD = h('input', { class: 'input', type: 'date', value: dataValida(pr.data) ? pr.data : '' });
   const erro = h('p', { class: 'campo-erro', role: 'alert' });
   const v = await modal({
-    titulo: 'Editar meta',
-    corpo: h('div', { class: 'form-grade' }, campo('Meta', inT), campo('Data', inD), erro),
+    titulo: 'Editar prazo',
+    corpo: h('div', { class: 'form-grade' }, campo('Prazo', inT), campo('Data', inD), erro),
     botoes: [{ rotulo: 'Cancelar', valor: null, tipo: 'sec' }, { rotulo: 'Salvar', valor: true, tipo: 'pri', submit: true }],
     validar: () => {
-      if (!inT.value.trim()) { erro.textContent = 'Escreva a meta.'; inT.focus(); return null; }
+      if (!inT.value.trim()) { erro.textContent = 'Escreva o prazo.'; inT.focus(); return null; }
       if (!dataValida(inD.value)) { erro.textContent = 'Escolha uma data.'; inD.focus(); return null; }
       return { texto: inT.value.trim(), data: inD.value };
     },
@@ -557,21 +881,21 @@ export async function editarMeta(p, pr) {
   if (v.data !== pr.data) { novos.data = v.data; if (dataValida(pr.data)) antigos.data = pr.data; }
   if (!Object.keys(novos).length) return;
   await executar('editarPrazo', { projetoId: p.id, prazoId: pr.id, ...novos }, {
-    msg: 'Meta atualizada.',
+    msg: 'Prazo atualizado.',
     desfazer: Object.keys(antigos).length ? [['editarPrazo', { projetoId: p.id, prazoId: pr.id, ...antigos }]] : null,
   });
 }
 
 export async function excluirMeta(p, pr) {
-  const ok = await confirmar({ titulo: 'Excluir meta?', texto: `“${pr.texto}” sai de ${p.nome}, do Início e do wallpaper.` });
+  const ok = await confirmar({ titulo: 'Excluir prazo?', texto: `“${pr.texto}” sai de ${p.nome}, do Início e do wallpaper.` });
   if (!ok) return;
   const desfazer = dataValida(pr.data) ? [['adicionarPrazo', { projetoId: p.id, id: pr.id, texto: pr.texto, data: pr.data, feito: pr.feito }]] : null;
-  await executar('removerPrazo', { projetoId: p.id, prazoId: pr.id }, { msg: 'Meta excluída.', desfazer });
+  await executar('removerPrazo', { projetoId: p.id, prazoId: pr.id }, { msg: 'Prazo excluído.', desfazer });
 }
 
 export function marcarMeta(p, pr, feito) {
   return executar('marcarPrazo', { projetoId: p.id, prazoId: pr.id, feito }, {
-    msg: feito ? 'Meta concluída! Uma a menos.' : 'Meta reaberta.',
+    msg: feito ? 'Prazo cumprido! Um a menos.' : 'Prazo reaberto.',
     desfazer: [['marcarPrazo', { projetoId: p.id, prazoId: pr.id, feito: !feito }]],
   });
 }
@@ -585,17 +909,17 @@ function blocoMetas(p) {
     const inD = form.querySelector('[data-draft^="pd-meta-data:"]');
     const texto = inT.value.trim();
     if (!texto) { inT.focus(); return; }
-    if (!dataValida(inD.value)) { toast('Escolha a data da meta.', { erro: true }); inD.focus(); return; }
+    if (!dataValida(inD.value)) { toast('Escolha a data do prazo.', { erro: true }); inD.focus(); return; }
     const id = novoId();
     const data = inD.value;
     inT.value = '';
     inD.value = '';
     const ok = await executar('adicionarPrazo', { projetoId: p.id, id, texto, data }, {
-      msg: 'Meta criada.', desfazer: [['removerPrazo', { projetoId: p.id, prazoId: id }]],
+      msg: 'Prazo criado.', desfazer: [['removerPrazo', { projetoId: p.id, prazoId: id }]],
     });
     if (!ok) { inT.value = texto; inD.value = data; }
   };
-  return secao('Metas', 'Metas são datas importantes do projeto (ex.: “API no ar até 27/12”). As próximas aparecem no Início, na aba Metas e no wallpaper.',
+  return secao('Prazos', 'Prazos são datas importantes do projeto (ex.: “API no ar até 27/12”). Os próximos aparecem no Início, na aba Prazos e no wallpaper.',
     metas.length ? h('ul', { class: 'lista-metas' }, metas.map((pr) => {
       const idCk = `pd-mt-${pr.id}`;
       const dias = diasEntre(estado.dia, pr.data);
@@ -606,12 +930,12 @@ function blocoMetas(p) {
           h('span', { class: 'linha-sub', text: fmtCurto(pr.data) })),
         !pr.feito ? chipContagem(dias) : null,
         h('div', { class: 'acoes' },
-          botaoIcone('lapis', `Editar meta: ${pr.texto}`, () => editarMeta(p, pr)),
-          botaoIcone('lixo', `Excluir meta: ${pr.texto}`, () => excluirMeta(p, pr), { class: 'btn-icone-perigo' })));
-    })) : h('p', { class: 'card-sub', text: 'Nenhuma meta ainda. Tem alguma data importante chegando?' }),
-    h('form', { class: 'add-linha', onsubmit: add, 'aria-label': 'Adicionar meta' },
-      h('input', { class: 'input', 'data-draft': `pd-meta-texto:${p.id}`, placeholder: 'Nova meta…', 'aria-label': 'Nova meta', maxlength: 200, autocomplete: 'off' }),
-      h('input', { class: 'input input-data', type: 'date', 'data-draft': `pd-meta-data:${p.id}`, 'aria-label': 'Data da meta', min: estado.dia }),
+          botaoIcone('lapis', `Editar prazo: ${pr.texto}`, () => editarMeta(p, pr)),
+          botaoIcone('lixo', `Excluir prazo: ${pr.texto}`, () => excluirMeta(p, pr), { class: 'btn-icone-perigo' })));
+    })) : h('p', { class: 'card-sub', text: 'Nenhum prazo ainda. Tem alguma data importante chegando?' }),
+    h('form', { class: 'add-linha', onsubmit: add, 'aria-label': 'Adicionar prazo' },
+      h('input', { class: 'input', 'data-draft': `pd-meta-texto:${p.id}`, placeholder: 'Novo prazo…', 'aria-label': 'Novo prazo', maxlength: 200, autocomplete: 'off' }),
+      h('input', { class: 'input input-data', type: 'date', 'data-draft': `pd-meta-data:${p.id}`, 'aria-label': 'Data do prazo', min: estado.dia }),
       h('button', { type: 'submit', class: 'btn btn-sec', 'data-k': 'pd-meta-add' }, icone('mais', 15), 'Adicionar')));
 }
 
@@ -669,6 +993,7 @@ function conteudoDrawer(p) {
     h('div', { class: 'drawer-corpo', 'data-scroll': 'pd' },
       blocoSituacao(p),
       blocoNota(p),
+      blocoSistema(p),
       blocoProgresso(p),
       blocoMetas(p),
       blocoTarefas(p)),

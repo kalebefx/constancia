@@ -46,6 +46,7 @@ export function normalizar(d) {
     progresso: obj(p.progresso) && tem(TIPOS, p.progresso.tipo) ? p.progresso : { tipo: 'manual' },
     etapas: lista(p.etapas).filter((e) => obj(e) && e.id).map((e) => ({ ...e, texto: str(e.texto), feita: !!e.feita })),
     prazos: lista(p.prazos).filter((x) => obj(x) && x.id).map((x) => ({ ...x, texto: str(x.texto), feito: x.feito === true })),
+    sistema: normalizarSistema(p.sistema),
   }));
   const tarefas = lista(o.tarefas).filter((t) => obj(t) && t.id).map((t) => ({
     ...t,
@@ -71,16 +72,77 @@ export function normalizar(d) {
 }
 
 const TROCAS = ['desligada', 'diaria', 'horaria'];
+
+/** Blocos do wallpaper, na ordem em que aparecem nas telas de configuração. */
+export const BLOCOS = [
+  { id: 'relogio', nome: 'Relógio e data', explica: 'A hora grande e o dia de hoje.' },
+  { id: 'constancia', nome: 'Constância', explica: 'A grade dos seus commits no GitHub (precisa do usuário do GitHub).' },
+  { id: 'sistemas', nome: 'Sistemas', explica: 'Se os seus sites e APIs estão no ar.' },
+  { id: 'projetos', nome: 'Projetos', explica: 'A barra de progresso dos projetos ativos.' },
+  { id: 'prazos', nome: 'Prazos', explica: 'Os próximos prazos, com quantos dias faltam.' },
+  { id: 'midia', nome: 'Tocando agora', explica: 'A música que está tocando no computador.' },
+];
+/** Mesmo padrão de src/ops.js (LAYOUT_PADRAO): x/y em % da tela, escala 0.5–1.6. */
+export const LAYOUT_PADRAO = {
+  relogio: { x: 50, y: 40, escala: 1, alinhar: 'centro' },
+  constancia: { x: 50, y: 62, escala: 1, alinhar: 'centro' },
+  sistemas: { x: 50, y: 74, escala: 1, alinhar: 'centro' },
+  projetos: { x: 96.8, y: 6, escala: 1, alinhar: 'direita' },
+  prazos: { x: 96.8, y: 88, escala: 1, alinhar: 'direita' },
+  midia: { x: 50, y: 3, escala: 1, alinhar: 'centro' },
+};
+const ALINHAR = ['esquerda', 'centro', 'direita'];
+const entre = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
+
+function normalizarLayout(l) {
+  const src = obj(l) || {};
+  const out = {};
+  for (const [k, padrao] of Object.entries(LAYOUT_PADRAO)) {
+    const e = obj(src[k]) || {};
+    out[k] = {
+      x: entre(e.x, 0, 100) ? e.x : padrao.x,
+      y: entre(e.y, 0, 100) ? e.y : padrao.y,
+      escala: entre(e.escala, 0.5, 1.6) ? e.escala : padrao.escala,
+      alinhar: ALINHAR.includes(e.alinhar) ? e.alinhar : padrao.alinhar,
+    };
+  }
+  return out;
+}
+
 /** Galeria: { fotos[], foto (uma das fotos ou null), escurecer 0..1, troca }. Aceita o formato antigo (só `foto`). */
 function normalizarAparencia(ap) {
   const fotos = [...new Set(lista(ap.fotos).filter((n) => typeof n === 'string' && n))];
   if (!fotos.length && typeof ap.foto === 'string' && ap.foto) fotos.push(ap.foto);
+  const b = obj(ap.blocos) || {};
   return {
     ...ap,
     fotos,
     foto: fotos.includes(ap.foto) ? ap.foto : null,
     escurecer: typeof ap.escurecer === 'number' && ap.escurecer >= 0 && ap.escurecer <= 1 ? ap.escurecer : 0.45,
     troca: TROCAS.includes(ap.troca) ? ap.troca : 'desligada',
+    blocos: Object.fromEntries(BLOCOS.map(({ id }) => [id, b[id] !== false])),
+    layout: normalizarLayout(ap.layout),
+  };
+}
+
+export const FASES = {
+  ideia: { nome: 'Ideia', curto: 'ideia', explica: 'Ainda no papel.' },
+  dev: { nome: 'Em desenvolvimento', curto: 'em dev', explica: 'Você está construindo.' },
+  beta: { nome: 'Beta', curto: 'em beta', explica: 'Já dá pra usar, ainda em teste.' },
+  producao: { nome: 'No ar', curto: 'no ar', explica: 'Pronto e sendo usado.' },
+};
+
+/** Bloco `sistema` do projeto num formato previsível, ou null. */
+function normalizarSistema(s) {
+  const o = obj(s);
+  if (!o) return null;
+  return {
+    ...o,
+    descricao: str(o.descricao),
+    fase: tem(FASES, o.fase) ? o.fase : 'dev',
+    urls: lista(o.urls).filter((u) => typeof u === 'string' && u),
+    repo: typeof o.repo === 'string' ? o.repo : '',
+    noWallpaper: o.noWallpaper === true,
   };
 }
 
@@ -147,7 +209,14 @@ export const estado = {
   carregado: false,
   semConexao: false,
   nome: '', // nome do usuário (config.json); vazio = sem nome nas mensagens
+  configurar: false, // servidor em modo configuração (primeiro uso, sem config.json)
 };
+
+/** Servidor sem config.json: abre o assistente de boas-vindas (rota #boas-vindas). */
+function precisaConfigurar() {
+  estado.configurar = true;
+  if (location.hash !== '#boas-vindas') location.hash = '#boas-vindas';
+}
 
 const ouvintes = new Set();
 export const aoMudar = (fn) => ouvintes.add(fn);
@@ -164,6 +233,7 @@ async function pedir(url, opcoes = {}) {
   const tipo = r.headers.get('content-type') || '';
   const corpo = tipo.includes('application/json') ? await r.json().catch(() => null) : await r.text();
   if (!r.ok) {
+    if (r.status === 503 && corpo && corpo.configurar === true) precisaConfigurar();
     const erro = new Error((corpo && corpo.erro) || `erro ${r.status}`);
     erro.status = r.status;
     throw erro;
@@ -187,6 +257,14 @@ export const api = {
   }),
   foto: (arquivo) => pedir('/api/foto', { method: 'POST', headers: { 'Content-Type': arquivo.type }, body: arquivo }),
   removerFoto: (nome) => pedir(`/api/foto?nome=${encodeURIComponent(nome)}`, { method: 'DELETE' }),
+  saude: () => pedir('/api/saude'),
+  configuracao: () => pedir('/api/configuracao'),
+  configurar: (corpo) => pedir('/api/configuracao', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(corpo || {}),
+  }),
+  sistemas: () => pedir('/api/sistemas'),
 };
 
 let emVoo = null;

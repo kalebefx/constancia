@@ -1,6 +1,8 @@
-// Aba Aparência: galeria de fundos (várias fotos, troca automática), escurecimento e prévia ao vivo.
+// Aba Aparência: galeria de fundos (várias fotos, troca automática), escurecimento, quais blocos aparecem,
+// posição dos blocos (prévia em modo edição + modelos prontos) e as configurações do primeiro uso.
 import { h, icone, cabecalho, dica, toast, confirmar, vazio, barra, trocarConteudo } from '../ui.js';
-import { estado, api, executar, recarregar } from '../estado.js';
+import { estado, api, executar, recarregar, BLOCOS, LAYOUT_PADRAO } from '../estado.js';
+import { iconeExtra, iconeBloco, abrir as abrirConfiguracoes } from './boas-vindas.js';
 
 const TIPOS_OK = ['image/jpeg', 'image/png', 'image/webp'];
 const LIMITE = 15 * 1024 * 1024;
@@ -24,11 +26,39 @@ let trocaDoNoAr = null; // aparencia.troca na mesma resposta: se a troca mudou, 
 let seqNoAr = 0; // só a resposta do pedido mais recente vale
 let relogio = null;
 let ativo = false;
+let config = null; // GET /api/configuracao -> atual { nome, githubUser, dataDir }
 
-export function iniciar() {}
+// Modelos prontos de posição (x/y em % da tela; a escala de cada bloco é mantida).
+const pos = (x, y, alinhar) => ({ x, y, alinhar });
+const MODELOS = [
+  {
+    id: 'centro', nome: 'Centro', explica: 'Relógio e constância no meio da tela. É o padrão.',
+    layout: Object.fromEntries(Object.entries(LAYOUT_PADRAO).map(([k, l]) => [k, pos(l.x, l.y, l.alinhar)])),
+  },
+  {
+    id: 'cantos', nome: 'Cantos', explica: 'Tudo nos cantos: o meio fica livre para a arte do fundo.',
+    layout: {
+      relogio: pos(4, 8, 'esquerda'), constancia: pos(4, 86, 'esquerda'), sistemas: pos(4, 94, 'esquerda'),
+      projetos: pos(96.8, 6, 'direita'), prazos: pos(96.8, 88, 'direita'), midia: pos(50, 3, 'centro'),
+    },
+  },
+  {
+    id: 'direita', nome: 'Lado direito', explica: 'Tudo empilhado na borda direita, um embaixo do outro.',
+    layout: {
+      midia: pos(96.8, 2, 'direita'), projetos: pos(96.8, 12, 'direita'), relogio: pos(96.8, 38, 'direita'),
+      constancia: pos(96.8, 56, 'direita'), sistemas: pos(96.8, 68, 'direita'), prazos: pos(96.8, 90, 'direita'),
+    },
+  },
+];
+
+export function iniciar() {
+  // a prévia em modo edição avisa cada bloco movido/redimensionado: vira um toast com "Desfazer"
+  window.addEventListener('message', aoMensagemDaPrevia);
+}
 
 export function aoEntrar() {
   ativo = true;
+  buscarConfig();
   clearInterval(relogio);
   // a troca diária/horária muda a foto sem mudar dados: confere de minuto em minuto
   relogio = setInterval(buscarFotoNoAr, 60_000);
@@ -179,7 +209,10 @@ function pintarEscurecer(v) {
 
 function obterIframe() {
   if (!iframe) {
-    iframe = h('iframe', { class: 'previa-frame', src: '/wallpaper/', title: 'Prévia do wallpaper', tabindex: '-1', 'aria-hidden': 'true' });
+    iframe = h('iframe', {
+      class: 'previa-frame', src: '/wallpaper/?editar=1', tabindex: '-1',
+      title: 'Prévia do wallpaper em modo edição: arraste os blocos com o mouse',
+    });
   }
   return iframe;
 }
@@ -196,6 +229,138 @@ function escalar(caixa) {
   observador?.disconnect();
   observador = new ResizeObserver(aplicar);
   observador.observe(caixa);
+}
+
+// ---------- blocos do wallpaper (liga/desliga) ----------
+
+function alternarBloco(id) {
+  const b = BLOCOS.find((x) => x.id === id);
+  const antes = ap().blocos[id];
+  executar('definirAparencia', { blocos: { [id]: !antes } }, {
+    msg: antes ? `${b.nome}: escondido do wallpaper.` : `${b.nome}: aparece no wallpaper.`,
+    desfazer: [['definirAparencia', { blocos: { [id]: antes } }]],
+  });
+}
+
+function conteudoBlocos() {
+  const { blocos } = ap();
+  const semGithub = config && !config.githubUser;
+  return h('ul', { class: 'blocos-lista' }, BLOCOS.map((b) => h('li', null,
+    h('button', {
+      type: 'button', role: 'switch', class: 'bloco-chave', 'aria-checked': String(blocos[b.id]), 'data-k': `ap-bloco-${b.id}`,
+      onclick: () => alternarBloco(b.id),
+    },
+    h('span', { class: 'bloco-chave-ic' }, iconeBloco(b.id, 17)),
+    h('span', { class: 'bloco-chave-tx' },
+      h('strong', null, b.nome, b.id === 'constancia' && semGithub && blocos[b.id] ? h('span', { class: 'chip chip-aviso bloco-aviso', text: 'sem GitHub' }) : null),
+      h('span', { text: b.explica })),
+    h('span', { class: 'switch-trilho', 'aria-hidden': 'true' }, h('span', { class: 'switch-bola' }))))));
+}
+
+function desenharBlocos() {
+  if (refs.blocos?.isConnected) trocarConteudo(refs.blocos, conteudoBlocos);
+}
+
+// ---------- posição dos blocos ----------
+
+const mesmaPos = (a, b) => Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && a.alinhar === b.alinhar;
+const copiaLayout = (l) => Object.fromEntries(Object.entries(l).map(([k, v]) => [k, { ...v }]));
+
+function aplicarModelo(m) {
+  const antes = copiaLayout(ap().layout);
+  executar('definirAparencia', { layout: m.layout }, {
+    msg: `Modelo “${m.nome}” aplicado. Ajuste o que quiser arrastando na prévia.`,
+    desfazer: [['definirAparencia', { layout: antes }]],
+  });
+}
+
+function restaurarPosicoes() {
+  const antes = copiaLayout(ap().layout);
+  executar('definirAparencia', { layout: null }, {
+    msg: 'Posições e tamanhos restaurados ao padrão.',
+    desfazer: [['definirAparencia', { layout: antes }]],
+  });
+}
+
+function miniModelo(layout) {
+  return h('span', { class: 'modelo-mini', 'aria-hidden': 'true' }, BLOCOS.map((b) => {
+    const l = layout[b.id];
+    const tx = l.alinhar === 'centro' ? '-50%' : l.alinhar === 'direita' ? '-100%' : '0';
+    return h('i', { class: `modelo-bl modelo-bl-${b.id}`, style: `left:${l.x}%;top:${l.y}%;transform:translate(${tx}, -${l.y}%)` });
+  }));
+}
+
+function conteudoModelos() {
+  const atual = ap().layout;
+  const padrao = Object.keys(LAYOUT_PADRAO).every((k) => mesmaPos(atual[k], LAYOUT_PADRAO[k]) && atual[k].escala === 1);
+  return h('div', { class: 'modelos-in' },
+    MODELOS.map((m) => {
+      const ativoAgora = Object.keys(m.layout).every((k) => mesmaPos(atual[k], m.layout[k]));
+      return h('button', {
+        type: 'button', class: 'modelo', 'aria-pressed': String(ativoAgora), 'data-k': `ap-modelo-${m.id}`,
+        onclick: () => (ativoAgora ? null : aplicarModelo(m)),
+      }, miniModelo(m.layout), h('span', { class: 'modelo-tx' }, h('strong', { text: m.nome }), h('span', { text: m.explica })));
+    }),
+    h('button', {
+      type: 'button', class: 'btn btn-sec modelo-restaurar', 'data-k': 'ap-restaurar', disabled: padrao,
+      title: padrao ? 'Já está tudo no padrão' : 'Volta todos os blocos para a posição e o tamanho padrão',
+      onclick: restaurarPosicoes,
+    }, iconeExtra('restaurar', 16), 'Restaurar posições'));
+}
+
+function desenharModelos() {
+  if (refs.modelos?.isConnected) trocarConteudo(refs.modelos, conteudoModelos);
+}
+
+const numeroOk = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
+
+function aoMensagemDaPrevia(e) {
+  if (e.origin !== location.origin || !iframe || e.source !== iframe.contentWindow) return;
+  const d = e.data;
+  if (!d || d.tipo !== 'constancia:layout' || typeof d.bloco !== 'string' || !Object.hasOwn(LAYOUT_PADRAO, d.bloco)) return;
+  const a = d.antes || {};
+  if (!numeroOk(a.x, 0, 100) || !numeroOk(a.y, 0, 100) || !numeroOk(a.escala, 0.5, 1.6) || !['esquerda', 'centro', 'direita'].includes(a.alinhar)) return;
+  const antes = { x: a.x, y: a.y, escala: a.escala, alinhar: a.alinhar };
+  const depois = d.depois && typeof d.depois === 'object' ? d.depois : null;
+  const nome = BLOCOS.find((b) => b.id === d.bloco)?.nome || d.bloco;
+  let oque = 'posição salva';
+  if (depois && depois.escala !== antes.escala) oque = `tamanho salvo (${Math.round(Number(depois.escala) * 100)}%)`;
+  else if (depois && depois.alinhar !== antes.alinhar) oque = `alinhado ${depois.alinhar === 'centro' ? 'ao centro' : `à ${depois.alinhar}`}`;
+  const refazer = depois && numeroOk(depois.x, 0, 100) && numeroOk(depois.y, 0, 100) && numeroOk(depois.escala, 0.5, 1.6)
+    ? { x: depois.x, y: depois.y, escala: depois.escala, alinhar: depois.alinhar } : null;
+  toast(`${nome}: ${oque}.`, {
+    desfazer: () => executar('definirAparencia', { layout: { [d.bloco]: antes } }, {
+      msg: 'Pronto, desfeito.',
+      desfazer: refazer ? [['definirAparencia', { layout: { [d.bloco]: refazer } }]] : null,
+    }),
+  });
+}
+
+// ---------- configurações (nome, GitHub, pasta) ----------
+
+async function buscarConfig() {
+  try {
+    const r = await api.configuracao();
+    config = r?.atual || null;
+  } catch { config = null; }
+  desenharConfig();
+  desenharBlocos();
+}
+
+function conteudoConfig() {
+  if (!config) return h('p', { class: 'card-sub', text: 'Carregando…' });
+  const linha = (ic, rot, valor, vazioTx, mono) => h('div', { class: 'config-linha' },
+    h('span', { class: 'config-ic' }, ic),
+    h('span', { class: 'config-rot', text: rot }),
+    valor ? h('span', { class: `config-val ${mono ? 'config-mono' : ''}`, text: valor }) : h('span', { class: 'config-val config-vazio', text: vazioTx }));
+  return h('div', { class: 'config-grade' },
+    linha(iconeExtra('pessoa', 16), 'Nome', config.nome, 'sem nome'),
+    linha(iconeExtra('github', 16), 'GitHub', config.githubUser ? `@${config.githubUser}` : '', 'não informado (a grade de constância fica vazia)'),
+    linha(icone('pasta', 16), 'Pasta de dados', config.dataDir, '—', true));
+}
+
+function desenharConfig() {
+  if (refs.config?.isConnected) trocarConteudo(refs.config, conteudoConfig);
 }
 
 // ---------- galeria ----------
@@ -328,6 +493,9 @@ function desenharAjustes() {
 export function atualizar() {
   desenharGaleria();
   desenharAjustes();
+  desenharBlocos();
+  desenharModelos();
+  desenharConfig();
   // só sincroniza o slider se o usuário não estiver mexendo nele agora
   const esc = Math.min(ap().escurecer, MAX_ESCURECER);
   if (refs.slider && timer === null && document.activeElement !== refs.slider) {
@@ -349,9 +517,12 @@ export function render() {
   refs.valor = h('output', { class: 'slider-val', for: 'ap-escurecer', text: `${valor}%` });
   refs.troca = h('div', { class: 'troca' });
   refs.miniatura = h('div', { class: 'foto-atual' });
-  const caixaPrevia = h('div', { class: 'previa-caixa' }, obterIframe());
+  refs.blocos = h('div', { class: 'blocos-wall' });
+  refs.modelos = h('div', { class: 'modelos' });
+  refs.config = h('div', { class: 'config-corpo' });
+  const caixaPrevia = h('div', { class: 'previa-caixa previa-editar' }, obterIframe());
   const view = h('div', { class: 'view' },
-    cabecalho('Aparência', 'As fotos do wallpaper, a troca automática e o quanto o fundo escurece para o texto ficar legível.'),
+    cabecalho('Aparência', 'O fundo do wallpaper, o que aparece nele e onde cada bloco fica. Tudo salva na hora e pode ser desfeito.'),
     secaoGaleria(),
     h('div', { class: 'grade-ap' },
       h('section', { class: 'card', 'aria-labelledby': 'ap-ajustes' },
@@ -366,12 +537,30 @@ export function render() {
           refs.slider,
           h('div', { class: 'escurecer-marcas', 'aria-hidden': 'true' }, h('span', { text: 'foto viva' }), h('span', { text: 'bem escuro' }))),
         refs.miniatura),
-      h('section', { class: 'card', 'aria-labelledby': 'ap-previa' },
-        h('div', { class: 'card-topo' },
-          h('h3', { class: 'card-titulo', id: 'ap-previa' }, icone('monitor', 17), 'Prévia ao vivo'),
-          h('a', { class: 'link-seta', href: '/wallpaper/', target: '_blank', rel: 'noopener' }, 'Abrir em tela cheia', icone('seta', 15))),
-        caixaPrevia,
-        h('p', { class: 'nota-rodape', text: 'É o wallpaper de verdade, em miniatura. Ele se atualiza sozinho quando algo muda.' }))));
+      h('section', { class: 'card', 'aria-labelledby': 'ap-blocos' },
+        h('h3', { class: 'card-titulo', id: 'ap-blocos' }, icone('monitor', 17), 'O que aparece no wallpaper',
+          dica('Desligue o que não te ajuda. O bloco some do wallpaper na hora; ligue de novo quando quiser.')),
+        refs.blocos)),
+    h('section', { class: 'card card-layout', 'aria-labelledby': 'ap-layout' },
+      h('div', { class: 'card-topo' },
+        h('h3', { class: 'card-titulo', id: 'ap-layout' }, iconeExtra('mover', 17), 'Posição dos blocos',
+          dica('Tire o relógio e a constância do meio para não cobrir a arte do fundo, ou deixe tudo de um lado só.')),
+        h('a', { class: 'link-seta', href: '/wallpaper/', target: '_blank', rel: 'noopener' }, 'Abrir em tela cheia', icone('seta', 15))),
+      h('ul', { class: 'layout-dicas', 'aria-label': 'Como editar' },
+        h('li', null, iconeExtra('mover', 15), h('span', null, h('strong', { text: 'Arraste' }), ' para mover')),
+        h('li', null, icone('sparkle', 15), h('span', null, h('strong', { text: 'Role a roda do mouse' }), ' para mudar o tamanho')),
+        h('li', null, icone('repetir', 15), h('span', null, h('strong', { text: 'Duplo clique' }), ' troca o alinhamento')),
+        h('li', null, icone('check', 15), h('span', { text: 'encaixa nas linhas do centro' }))),
+      caixaPrevia,
+      h('div', { class: 'layout-acoes' },
+        h('span', { class: 'campo-rot', text: 'Modelos prontos' }),
+        refs.modelos),
+      h('p', { class: 'nota-rodape', text: 'É o wallpaper de verdade, em miniatura. Cada mudança salva na hora e pode ser desfeita. Blocos desligados aparecem apagados aqui, só para você posicionar.' })),
+    h('section', { class: 'card card-config', 'aria-labelledby': 'ap-config' },
+      h('div', { class: 'card-topo' },
+        h('h3', { class: 'card-titulo', id: 'ap-config' }, iconeExtra('engrenagem', 17), 'Configurações'),
+        h('button', { type: 'button', class: 'btn btn-sec', 'data-k': 'ap-configuracoes', onclick: () => abrirConfiguracoes() }, iconeExtra('engrenagem', 16), 'Mudar configurações')),
+      refs.config));
   pintarEscurecer(valor / 100);
   queueMicrotask(() => { escalar(caixaPrevia); atualizar(); });
   return view;
