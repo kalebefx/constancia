@@ -461,6 +461,7 @@ let deNovo = false;
 
 function render(d) {
   seguro(() => renderLayout(d));
+  seguro(agendarProgresso); // blocos.midia pode ter mudado
   seguro(() => renderGrade(d.github));
   seguro(() => renderSistemas(d));
   seguro(() => renderProjetos(d.projetos));
@@ -499,14 +500,245 @@ function conectar() {
   fonte.addEventListener('open', () => {
     espera = ESPERA_MIN;
     carregar(); // (re)conectou: pode ter perdido avisos enquanto estava fora
+    carregarMidia(); // o evento "midia" não manda o estado ao conectar
   });
   fonte.addEventListener('mudou', () => carregar());
+  fonte.addEventListener('midia', (ev) => {
+    try { aplicarMidia(JSON.parse(ev.data)); } catch { /* aviso estranho: ignora */ }
+  });
   fonte.addEventListener('error', () => {
     if (fonte) fonte.close();
     fonte = null;
     timerReconexao = setTimeout(conectar, espera);
     espera = Math.min(espera * 2, ESPERA_MAX);
   });
+}
+
+// ---------- tocando agora (controles de mídia do Windows) ----------
+// Recolhido: "♪ Título — Artista" + linha fina de progresso. Com o mouse em cima
+// (Lively com entrada de mouse), abre capa, título, artista e ⏮ ⏯ ⏭.
+// O progresso é estimado aqui entre os avisos do servidor: um passo por segundo só
+// enquanto toca e a página está visível; parado ou oculto, nenhum timer roda.
+
+const SOME_PARADO_MS = 30_000; // pausado/parado por 30 s: o bloco some
+const ICONES = {
+  anterior: 'M6 6h2v12H6zM9.5 12 18 6v12z',
+  proxima: 'M16 6h2v12h-2zM6 18l8.5-6L6 6z',
+  tocar: 'M8 5v14l11-7z',
+  pausar: 'M6 5h4v14H6zm8 0h4v14h-4z',
+};
+
+const midia = {
+  estado: { disponivel: false },
+  recebidoEm: 0,
+  ultimoTocandoEm: 0,
+  visivel: false,
+  capa: null,
+  timerProgresso: null,
+  timerSumir: null,
+  ui: null,
+};
+
+function icone(d) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', d);
+  svg.append(p);
+  return svg;
+}
+
+function montarMidia() {
+  const botao = (cmd, rotulo, d) => {
+    const b = el('button', 'mid-btn');
+    b.type = 'button';
+    b.title = rotulo;
+    b.setAttribute('aria-label', rotulo);
+    b.append(icone(d));
+    b.addEventListener('click', (e) => { e.stopPropagation(); comandoMidia(cmd); });
+    return b;
+  };
+  const barra = () => { const p = el('div', 'mid-prog'); p.append(el('b')); return p; };
+
+  // recolhido
+  const txt = el('span', 'mid-txt');
+  const progCurta = barra();
+  const linha = el('div', 'mid-linha');
+  linha.append(txt, progCurta);
+  const curtaIn = el('div', 'mid-dobra');
+  curtaIn.append(linha);
+  const curta = el('div', 'mid-curta');
+  curta.append(curtaIn);
+
+  // aberto
+  const img = new Image();
+  img.alt = '';
+  img.decoding = 'async';
+  const capa = el('div', 'mid-capa');
+  capa.append(img);
+  img.addEventListener('error', () => capa.classList.remove('com-capa'));
+  const titulo = el('div', 'mid-titulo');
+  const artista = el('div', 'mid-artista');
+  const tocar = botao('tocarPausar', 'Tocar ou pausar', ICONES.pausar);
+  tocar.classList.add('mid-tocar');
+  const botoes = el('div', 'mid-botoes');
+  botoes.append(botao('anterior', 'Anterior', ICONES.anterior), tocar, botao('proxima', 'Próxima', ICONES.proxima));
+  const info = el('div', 'mid-info');
+  info.append(titulo, artista, botoes);
+  const topo = el('div', 'mid-topo');
+  topo.append(capa, info);
+  const progCheia = barra();
+  const cheiaIn = el('div', 'mid-dobra');
+  cheiaIn.append(topo, progCheia);
+  const cheia = el('div', 'mid-cheia');
+  cheia.append(cheiaIn);
+
+  const raiz = el('div', 'mid');
+  raiz.append(curta, cheia);
+  return {
+    raiz, txt, img, capa, titulo, artista, tocar,
+    tocarPath: tocar.querySelector('path'),
+    barras: [progCurta, progCheia],
+  };
+}
+
+/** Posição atual em segundos, andando a partir do último estado se está tocando. */
+function posicaoAgora() {
+  const e = midia.estado;
+  let p = Number(e.posicaoS) || 0;
+  if (e.tocando) {
+    // atualizadoEm é do relógio do servidor (mesmo PC); se parecer errado, usa a chegada
+    const a = Number(e.atualizadoEm);
+    const base = Number.isFinite(a) && Math.abs(a - midia.recebidoEm) < 5 * 60_000 ? a : midia.recebidoEm;
+    p += Math.max(0, (Date.now() - base) / 1000);
+  }
+  const d = Number(e.duracaoS) || 0;
+  return d > 0 ? limitar(p, 0, d) : p;
+}
+
+function atualizarProgresso() {
+  const u = midia.ui;
+  if (!u) return;
+  const d = Number(midia.estado.duracaoS) || 0;
+  const fracao = d > 0 ? posicaoAgora() / d : 0;
+  for (const p of u.barras) {
+    p.hidden = !(d > 0); // stream sem duração: sem barra
+    p.firstChild.style.transform = `scaleX(${fracao.toFixed(4)})`;
+  }
+}
+
+function agendarProgresso() {
+  const e = midia.estado;
+  const deve = midia.visivel && e.tocando && Number(e.duracaoS) > 0 && !document.hidden && ligado.midia;
+  if (deve && !midia.timerProgresso) {
+    atualizarProgresso();
+    midia.timerProgresso = setInterval(atualizarProgresso, 1000);
+  } else if (!deve && midia.timerProgresso) {
+    clearInterval(midia.timerProgresso);
+    midia.timerProgresso = null;
+  }
+}
+
+function deveMostrarMidia() {
+  const e = midia.estado;
+  if (!e.disponivel || !e.titulo) return false;
+  return !!e.tocando || Date.now() - midia.ultimoTocandoEm < SOME_PARADO_MS;
+}
+
+function atualizarMidia() {
+  clearTimeout(midia.timerSumir);
+  const e = midia.estado;
+  const bloco = $('midia');
+  if (deveMostrarMidia()) {
+    if (!midia.ui) midia.ui = montarMidia();
+    const u = midia.ui;
+    const titulo = String(e.titulo);
+    const artista = e.artista ? String(e.artista) : '';
+    u.txt.textContent = `♪ ${artista ? `${titulo} — ${artista}` : titulo}`;
+    u.titulo.textContent = titulo;
+    u.artista.textContent = artista || (e.album ? String(e.album) : '');
+    u.tocarPath.setAttribute('d', e.tocando ? ICONES.pausar : ICONES.tocar);
+    const rotulo = e.tocando ? 'Pausar' : 'Tocar';
+    u.tocar.title = rotulo;
+    u.tocar.setAttribute('aria-label', rotulo);
+    // capa: só baixa quando a versão muda
+    const versao = e.temCapa ? String(e.capaVersao ?? '') : null;
+    if (versao !== midia.capa) {
+      midia.capa = versao;
+      if (versao !== null) {
+        u.img.src = `/api/midia/capa?v=${encodeURIComponent(versao)}`;
+        u.capa.classList.add('com-capa');
+      } else {
+        u.img.removeAttribute('src');
+        u.capa.classList.remove('com-capa');
+      }
+    }
+    if (!midia.visivel) {
+      midia.visivel = true;
+      clearTimeout(bloco._fade);
+      bloco.classList.add('saindo');
+      bloco.replaceChildren(u.raiz);
+      void bloco.offsetWidth;
+      bloco.classList.remove('saindo');
+    }
+    atualizarProgresso();
+    if (!e.tocando) {
+      const resta = SOME_PARADO_MS - (Date.now() - midia.ultimoTocandoEm);
+      midia.timerSumir = setTimeout(atualizarMidia, Math.max(0, resta) + 50);
+    }
+  } else if (midia.visivel) {
+    if (e.disponivel && e.titulo && posDe.midia?.matches(':hover')) {
+      // pausado há 30 s mas com o mouse em cima: espera sair para sumir
+      midia.timerSumir = setTimeout(atualizarMidia, 5000);
+    } else {
+      midia.visivel = false;
+      clearTimeout(bloco._fade);
+      bloco.classList.add('saindo');
+      bloco._fade = setTimeout(() => {
+        if (midia.visivel) return;
+        bloco.replaceChildren();
+        bloco.classList.remove('saindo');
+      }, reduzMovimento.matches ? 0 : FADE_MS);
+    }
+  }
+  agendarProgresso();
+}
+
+function aplicarMidia(s) {
+  midia.estado = s && typeof s === 'object' ? s : { disponivel: false };
+  midia.recebidoEm = Date.now();
+  if (midia.estado.tocando) midia.ultimoTocandoEm = midia.recebidoEm;
+  atualizarMidia();
+}
+
+async function carregarMidia() {
+  try {
+    const r = await fetch('/api/midia', { cache: 'no-store' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    aplicarMidia(await r.json());
+  } catch {
+    aplicarMidia({ disponivel: false }); // servidor sem mídia ou fora do ar: o bloco some
+  }
+}
+
+async function comandoMidia(cmd) {
+  const e = midia.estado;
+  if (cmd === 'tocarPausar' && e.titulo) {
+    // resposta imediata no botão; o estado real chega pelo SSE em ~1 s
+    aplicarMidia({ ...e, posicaoS: posicaoAgora(), atualizadoEm: Date.now(), tocando: !e.tocando });
+  }
+  try {
+    const r = await fetch(`/api/midia/${encodeURIComponent(cmd)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  } catch {
+    carregarMidia(); // o player recusou/nada tocando: volta ao estado real
+  }
 }
 
 // ---------- modo edição (?editar=1, só na prévia do painel) ----------
@@ -692,5 +924,6 @@ setInterval(() => { if (!document.hidden) carregar(); }, CHECAGEM_FOTO_MS);
 document.addEventListener('visibilitychange', () => {
   // oculto: pausa o brilho e o piscar (CSS); visível: o relógio acerta na hora
   document.documentElement.classList.toggle('oculto', document.hidden);
-  if (!document.hidden) { tick(); carregar(); }
+  if (!document.hidden) { tick(); carregar(); carregarMidia(); }
+  agendarProgresso(); // oculto: o passo de 1 s do progresso para
 });

@@ -171,6 +171,60 @@ body {
 /* rótulos dos cantos um pouco menores que o da constância */
 .projects .label, .deadlines .label { font-size: max(9px, .54vw) }
 
+/* ---------- tocando agora ----------
+   Recolhido e aberto ficam juntos; cada um abre/fecha pela altura (grade 0fr ↔ 1fr),
+   então a troca é suave e só acontece no hover. */
+.mid { width: max(240px, 16vw) }
+.mid-curta, .mid-cheia {
+  display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows 260ms ease, opacity 200ms ease;
+}
+.mid-cheia { grid-template-rows: 0fr; opacity: 0 }
+.mid-dobra { min-height: 0; overflow: hidden }
+html:not(.editando) .pos[data-bloco="midia"]:hover .mid-curta,
+html:not(.editando) .pos[data-bloco="midia"]:focus-within .mid-curta { grid-template-rows: 0fr; opacity: 0 }
+html:not(.editando) .pos[data-bloco="midia"]:hover .mid-cheia,
+html:not(.editando) .pos[data-bloco="midia"]:focus-within .mid-cheia { grid-template-rows: 1fr; opacity: 1 }
+
+.mid-linha { display: inline-flex; flex-direction: column; max-width: 100%; vertical-align: top }
+.mid-txt {
+  font-family: var(--mono); font-size: var(--txt-mono); letter-spacing: .04em; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mid-prog { margin-top: .35vw; height: 1px; background: rgba(148,163,184,.16); overflow: hidden }
+.mid-prog b {
+  display: block; height: 100%; background: rgba(248,250,252,.55);
+  transform-origin: left center; transform: scaleX(0); transition: transform 1s linear;
+}
+
+.mid-topo { display: flex; align-items: center; gap: 12px; padding-top: 2px; text-align: left }
+.mid-capa {
+  flex: none; width: 56px; height: 56px; border-radius: 4px; overflow: hidden;
+  background: rgba(148,163,184,.12); position: relative;
+}
+/* sem capa: uma nota discreta no lugar */
+.mid-capa::after {
+  content: '♪'; position: absolute; inset: 0; display: grid; place-items: center;
+  color: var(--faint); font-size: 22px;
+}
+.mid-capa img { display: none; width: 100%; height: 100%; object-fit: cover }
+.mid-capa.com-capa img { display: block }
+.mid-capa.com-capa::after { content: none }
+.mid-info { flex: 1; min-width: 0 }
+.mid-titulo, .mid-artista { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.mid-titulo { font-family: var(--sans-regular); font-size: var(--txt) }
+.mid-artista { margin-top: 1px; font-family: var(--mono); font-size: var(--txt-mono); color: var(--muted) }
+.mid-botoes { display: flex; margin: 0 0 -8px -9px }
+.mid-btn {
+  width: 36px; height: 36px; display: grid; place-items: center; flex: none;
+  background: none; border: 0; border-radius: 50%; padding: 0;
+  color: var(--fg); opacity: .78; cursor: pointer; transition: opacity 150ms ease, background-color 150ms ease;
+}
+.mid-btn:hover, .mid-btn:focus-visible { opacity: 1; background: rgba(248,250,252,.08); outline: none }
+.mid-btn svg { width: 16px; height: 16px; fill: currentColor; filter: drop-shadow(0 1px 6px rgba(2,6,23,.55)) }
+.mid-tocar svg { width: 20px; height: 20px }
+.mid-cheia .mid-prog { margin-top: 10px }
+
 [hidden] { display: none !important }
 
 /* ---------- modo edição (?editar=1, dentro da prévia do painel) ---------- */
@@ -206,7 +260,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .clock .sep { animation: none }
   .gh-area::before { animation: none; opacity: .7 }
-  .foto, .veu, .bloco, .pos { transition: none }
+  .foto, .veu, .bloco, .pos, .mid-curta, .mid-cheia, .mid-prog b, .mid-btn { transition: none }
 }
 
 /* página oculta (Lively pausado, app em tela cheia): nada anima */
