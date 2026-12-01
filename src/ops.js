@@ -117,6 +117,37 @@ function slug(nome) {
   return s || novoId();
 }
 
+const FASES = ['producao', 'beta', 'dev', 'ideia'];
+const BLOCOS = ['relogio', 'constancia', 'sistemas', 'projetos', 'prazos'];
+
+function hojeDe(a) {
+  return a.hoje === undefined ? localDate() : data(a.hoje, 'hoje');
+}
+
+function sistemaValido(s) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) throw new OpError('sistema deve ser um objeto ou nulo');
+  const descricao = texto(s.descricao, 'sistema.descricao');
+  if (descricao.length > 60) throw new OpError('sistema.descricao deve ter até 60 caracteres');
+  const out = { descricao, fase: opcao(s.fase, FASES, 'sistema.fase') };
+  if (s.urls !== undefined) {
+    if (!Array.isArray(s.urls) || s.urls.length > 3) throw new OpError('sistema.urls deve ser uma lista de até 3 endereços');
+    out.urls = s.urls.map((u) => {
+      let ok = false;
+      try {
+        ok = typeof u === 'string' && ['http:', 'https:'].includes(new URL(u).protocol);
+      } catch { /* inválida */ }
+      if (!ok) throw new OpError('sistema.urls aceita só endereços http:// ou https://');
+      return u;
+    });
+  }
+  if (s.repo !== undefined) {
+    if (typeof s.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(s.repo)) throw new OpError('sistema.repo deve ser no formato dono/nome');
+    out.repo = s.repo;
+  }
+  out.noWallpaper = bool(s.noWallpaper, 'sistema.noWallpaper');
+  return out;
+}
+
 // ---------- galeria de fundos ----------
 
 export const TROCAS = ['desligada', 'diaria', 'horaria'];
@@ -133,12 +164,15 @@ export function normalizarAparencia(ap) {
   for (const n of lista) if (nomeDeFotoValido(n) && !fotos.includes(n)) fotos.push(n);
   if (!Array.isArray(a.fotos) && nomeDeFotoValido(a.foto)) fotos.push(a.foto);
   const esc = typeof a.escurecer === 'number' && a.escurecer >= 0 && a.escurecer <= 1 ? a.escurecer : 0.45;
+  const b = a.blocos && typeof a.blocos === 'object' && !Array.isArray(a.blocos) ? a.blocos : {};
+  const blocos = Object.fromEntries(BLOCOS.map((k) => [k, b[k] !== false]));
   return {
     ...a,
     fotos,
     foto: fotos.includes(a.foto) ? a.foto : null,
     escurecer: esc,
     troca: TROCAS.includes(a.troca) ? a.troca : 'desligada',
+    blocos,
   };
 }
 
@@ -243,7 +277,19 @@ export function visaoWallpaper(d, hoje, agora = new Date()) {
     .slice(0, 4);
   const aparencia = { ...normalizarAparencia(d.aparencia), fotoAtual: null };
   aparencia.fotoAtual = fotoAtual(aparencia, agora);
-  return { projetos, prazos, aparencia };
+  const sistemasTodos = (d.projetos || [])
+    .filter((p) => p.sistema?.noWallpaper === true && (p.status ?? 'ativo') !== 'arquivado')
+    .sort((x, y) => FASES.indexOf(x.sistema.fase) - FASES.indexOf(y.sistema.fase) || x.nome.localeCompare(y.nome, 'pt-BR'));
+  const sistemas = sistemasTodos.slice(0, 4).map((p) => {
+    const s = { projetoId: p.id, nome: p.nome, descricao: p.sistema.descricao, fase: p.sistema.fase };
+    if (p.progresso?.tipo === 'contagem' && ['dev', 'beta'].includes(p.sistema.fase)) {
+      s.sprint = 'S' + String((p.progresso.feitos || 0) + 1).padStart(2, '0');
+    }
+    s.temUrl = Array.isArray(p.sistema.urls) && p.sistema.urls.length > 0;
+    if (p.sistema.repo) s.repo = p.sistema.repo;
+    return s;
+  });
+  return { projetos, prazos, sistemas, sistemasExtras: Math.max(0, sistemasTodos.length - 4), blocos: aparencia.blocos, aparencia };
 }
 
 export function resumoInicio(d, hoje) {
@@ -343,9 +389,12 @@ export const OPS = {
 
   marcarTarefa(d, a = {}) {
     const feita = bool(a.feita, 'feita');
+    const hoje = hojeDe(a);
     return mutar(d, (n) => {
       const t = achar(n.tarefas, a.id, 'tarefa');
       t.feita = feita;
+      if (feita) t.feitaEm = hoje;
+      else delete t.feitaEm;
       return `${feita ? 'concluiu' : 'desmarcou'}: ${t.texto}`;
     });
   },
@@ -430,7 +479,7 @@ export const OPS = {
 
   editarProjeto(d, a = {}) {
     const campos = a.campos;
-    const permitidos = ['nome', 'nota', 'status', 'cor', 'mostrarNoWallpaper', 'progresso'];
+    const permitidos = ['nome', 'nota', 'status', 'cor', 'mostrarNoWallpaper', 'progresso', 'sistema'];
     if (!campos || typeof campos !== 'object' || !Object.keys(campos).length) {
       throw new OpError('campos é obrigatório');
     }
@@ -450,10 +499,36 @@ export const OPS = {
     if ('cor' in campos) novos.cor = opcao(campos.cor, CORES, 'cor');
     if ('mostrarNoWallpaper' in campos) novos.mostrarNoWallpaper = bool(campos.mostrarNoWallpaper, 'mostrarNoWallpaper');
     if ('progresso' in campos) novos.progresso = progressoValido(campos.progresso);
+    const sistema = 'sistema' in campos ? (campos.sistema === null ? null : sistemaValido(campos.sistema)) : undefined;
     return mutar(d, (n) => {
       const p = projeto(n, a.id);
       Object.assign(p, novos);
+      if (sistema === null) delete p.sistema;
+      else if (sistema) p.sistema = sistema;
       return `editou projeto: ${p.nome}`;
+    });
+  },
+
+  fecheiPorHoje(d, a = {}) {
+    const resumoTxt = texto(a.resumo, 'resumo');
+    const temProg = a.progresso !== undefined && a.progresso !== null;
+    const temNota = a.nota !== undefined;
+    if (temNota && typeof a.nota !== 'string') throw new OpError('nota deve ser texto');
+    return mutar(d, (n) => {
+      const p = projeto(n, a.projetoId);
+      if (temProg) {
+        const tipo = p.progresso?.tipo;
+        if (tipo === 'contagem') {
+          if (!Number.isFinite(a.progresso) || a.progresso < 0) throw new OpError('progresso deve ser um número maior ou igual a 0');
+          p.progresso.feitos = a.progresso;
+        } else if (tipo === 'manual') {
+          p.progresso.manual = pctInt(a.progresso, 'progresso');
+        } else {
+          throw new OpError(`projeto de tipo "${tipo}" não aceita progresso no fechei`);
+        }
+      }
+      if (temNota) p.nota = a.nota;
+      return `fechei: ${p.nome}: ${resumoTxt}`;
     });
   },
 
@@ -473,10 +548,13 @@ export const OPS = {
 
   marcarEtapa(d, a = {}) {
     const feita = bool(a.feita, 'feita');
+    const hoje = hojeDe(a);
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
       const e = achar(p.etapas, a.etapaId, 'etapa');
       e.feita = feita;
+      if (feita) e.feitaEm = hoje;
+      else delete e.feitaEm;
       return `${feita ? 'concluiu' : 'desmarcou'} etapa: ${e.texto} (${p.nome})`;
     });
   },
@@ -521,10 +599,13 @@ export const OPS = {
 
   marcarPrazo(d, a = {}) {
     const feito = bool(a.feito, 'feito');
+    const hoje = hojeDe(a);
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
       const pr = achar(p.prazos, a.prazoId, 'prazo');
       pr.feito = feito;
+      if (feito) pr.feitoEm = hoje;
+      else delete pr.feitoEm;
       return `${feito ? 'concluiu' : 'desmarcou'} meta: ${pr.texto} (${p.nome})`;
     });
   },
@@ -552,8 +633,15 @@ export const OPS = {
   },
 
   definirAparencia(d, a = {}) {
-    if (a.foto === undefined && a.escurecer === undefined && a.troca === undefined) {
-      throw new OpError('informe foto, escurecer e/ou troca');
+    if (a.foto === undefined && a.escurecer === undefined && a.troca === undefined && a.blocos === undefined) {
+      throw new OpError('informe foto, escurecer, troca e/ou blocos');
+    }
+    if (a.blocos !== undefined) {
+      if (!a.blocos || typeof a.blocos !== 'object' || Array.isArray(a.blocos)) throw new OpError('blocos deve ser um objeto');
+      for (const [k, v] of Object.entries(a.blocos)) {
+        if (!BLOCOS.includes(k)) throw new OpError(`bloco desconhecido: ${k}`);
+        bool(v, `blocos.${k}`);
+      }
     }
     if (a.foto !== undefined && a.foto !== null && typeof a.foto !== 'string') throw new OpError('foto deve ser texto ou nulo');
     if (a.escurecer !== undefined && (typeof a.escurecer !== 'number' || !(a.escurecer >= 0 && a.escurecer <= 1))) {
@@ -568,6 +656,7 @@ export const OPS = {
       }
       if (a.escurecer !== undefined) ap.escurecer = a.escurecer;
       if (a.troca !== undefined) ap.troca = a.troca;
+      if (a.blocos !== undefined) ap.blocos = { ...ap.blocos, ...a.blocos };
       return 'ajustou aparência do wallpaper';
     });
   },

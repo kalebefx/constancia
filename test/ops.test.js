@@ -65,7 +65,7 @@ test('visaoWallpaper: filtra projetos e marca aguardando', () => {
   assert.equal(v.projetos[0].aguardando, false);
   assert.equal(v.projetos[1].aguardando, true);
   assert.equal(v.projetos[0].pct, 10);
-  assert.deepEqual(v.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', fotoAtual: null });
+  assert.deepEqual(v.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true }, fotoAtual: null });
 });
 
 test('visaoWallpaper: prazos de etapas e projetos, níveis, ordem', () => {
@@ -194,8 +194,8 @@ const FC = 'fundo-00112233.webp';
 
 test('normalizarAparencia: legado só com foto vira galeria de um item', () => {
   assert.deepEqual(normalizarAparencia({ foto: 'fundo.jpg', escurecer: 0.3 }),
-    { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada' });
-  assert.deepEqual(normalizarAparencia(undefined), { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada' });
+    { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
+  assert.deepEqual(normalizarAparencia(undefined), { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
   const n = normalizarAparencia({ fotos: [FA, 7, FA, '../x.jpg', FB], foto: 'nada.jpg', troca: 'xyz' });
   assert.deepEqual(n.fotos, [FA, FB]);
   assert.equal(n.foto, null);
@@ -468,4 +468,129 @@ test('normalizarAparencia: preserva chaves extras desconhecidas', () => {
   assert.deepEqual(r.extra, { x: 1 });
   assert.equal(r.troca, 'desligada');
   assert.deepEqual(r.fotos, ['fundo-aaaaaaaa.jpg']);
+});
+
+// ---------- Task 2: datas de conclusão, fecheiPorHoje, sistema, blocos ----------
+
+test('marcar tarefa/etapa/prazo grava a data de conclusão e apaga ao desmarcar', () => {
+  const d = base();
+  const t = OPS.marcarTarefa(d, { id: 't1', feita: true, hoje: '2026-11-29' }).data;
+  assert.equal(t.tarefas[0].feitaEm, '2026-11-29');
+  assert.equal('feitaEm' in OPS.marcarTarefa(t, { id: 't1', feita: false }).data.tarefas[0], false);
+  const e = OPS.marcarEtapa(d, { projetoId: 'a', etapaId: 'e1', feita: true, hoje: '2026-11-28' }).data;
+  assert.equal(e.projetos[0].etapas[0].feitaEm, '2026-11-28');
+  assert.equal('feitaEm' in OPS.marcarEtapa(e, { projetoId: 'a', etapaId: 'e1', feita: false }).data.projetos[0].etapas[0], false);
+  const p = OPS.marcarPrazo(d, { projetoId: 'a', prazoId: 'p1', feito: true, hoje: '2026-11-27' }).data;
+  assert.equal(p.projetos[0].prazos[0].feitoEm, '2026-11-27');
+  assert.equal('feitoEm' in OPS.marcarPrazo(p, { projetoId: 'a', prazoId: 'p1', feito: false }).data.projetos[0].prazos[0], false);
+});
+
+test('marcar sem hoje usa a data local de hoje; hoje inválido é OpError', () => {
+  const t = OPS.marcarTarefa(base(), { id: 't1', feita: true }).data;
+  assert.match(t.tarefas[0].feitaEm, /^\d{4}-\d{2}-\d{2}$/);
+  assert.throws(() => OPS.marcarTarefa(base(), { id: 't1', feita: true, hoje: '31/02' }), OpError);
+});
+
+function comContagem() {
+  const d = base();
+  d.projetos.push({ id: 'o', nome: 'Orion', status: 'ativo', mostrarNoWallpaper: true, nota: 'velha',
+    progresso: { tipo: 'contagem', feitos: 4, total: 17, unidade: 'sprints' }, etapas: [], prazos: [] });
+  return d;
+}
+
+test('fecheiPorHoje: contagem aplica feitos e nota numa operação só', () => {
+  const r = OPS.fecheiPorHoje(comContagem(), { projetoId: 'o', resumo: 'S05 pronta', progresso: 5, nota: 'nova' });
+  const p = r.data.projetos.find((x) => x.id === 'o');
+  assert.equal(p.progresso.feitos, 5);
+  assert.equal(p.progresso.total, 17);
+  assert.equal(p.nota, 'nova');
+  assert.equal(r.resumo, 'fechei: Orion: S05 pronta');
+});
+
+test('fecheiPorHoje: manual 0-100, só resumo, e erros', () => {
+  const d = base();
+  assert.equal(OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: 'x', progresso: 70 }).data.projetos[0].progresso.manual, 70);
+  const so = OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: 'só isso' });
+  assert.deepEqual(so.data.projetos[0], d.projetos[0]);
+  assert.throws(() => OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: 'x', progresso: 101 }), OpError);
+  assert.throws(() => OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: '  ' }), OpError);
+  assert.throws(() => OPS.fecheiPorHoje(d, { projetoId: 'zz', resumo: 'x' }), OpError);
+  assert.throws(() => OPS.fecheiPorHoje(comContagem(), { projetoId: 'o', resumo: 'x', progresso: -1 }), OpError);
+  assert.throws(() => OPS.fecheiPorHoje(comContagem(), { projetoId: 'o', resumo: 'x', nota: 3 }), OpError);
+});
+
+test('fecheiPorHoje: projeto de etapas com progresso é OpError', () => {
+  const d = base();
+  d.projetos[0].progresso = { tipo: 'etapas' };
+  assert.throws(() => OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: 'x', progresso: 3 }), OpError);
+});
+
+test('editarProjeto: sistema válido, null remove, erros', () => {
+  const sis = { descricao: 'painel do dia', fase: 'dev', urls: ['http://127.0.0.1:3000', 'https://exemplo.dev'], repo: 'dono/nome', noWallpaper: true };
+  const d = OPS.editarProjeto(base(), { id: 'a', campos: { sistema: sis } }).data;
+  assert.deepEqual(d.projetos[0].sistema, sis);
+  const min = OPS.editarProjeto(base(), { id: 'a', campos: { sistema: { descricao: 'x', fase: 'ideia', noWallpaper: false } } }).data;
+  assert.deepEqual(min.projetos[0].sistema, { descricao: 'x', fase: 'ideia', noWallpaper: false });
+  assert.equal('sistema' in OPS.editarProjeto(d, { id: 'a', campos: { sistema: null } }).data.projetos[0], false);
+  const ruim = (s) => assert.throws(() => OPS.editarProjeto(base(), { id: 'a', campos: { sistema: s } }), OpError);
+  ruim({ descricao: 'x', fase: 'lancado', noWallpaper: true });
+  ruim({ descricao: 'x', fase: 'dev', urls: ['ftp://x.com'], noWallpaper: true });
+  ruim({ descricao: 'x', fase: 'dev', urls: ['http://a.com', 'http://b.com', 'http://c.com', 'http://d.com'], noWallpaper: true });
+  ruim({ descricao: 'x'.repeat(61), fase: 'dev', noWallpaper: true });
+  ruim({ descricao: 'x', fase: 'dev', repo: 'sem-barra', noWallpaper: true });
+  ruim({ descricao: 'x', fase: 'dev', noWallpaper: 'sim' });
+  ruim({ descricao: '', fase: 'dev', noWallpaper: true });
+});
+
+test('blocos: padrão todos ligados, faltantes viram true, definirAparencia mescla', () => {
+  const todos = { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true };
+  assert.deepEqual(normalizarAparencia({}).blocos, todos);
+  assert.deepEqual(normalizarAparencia({ blocos: { projetos: false } }).blocos, { ...todos, projetos: false });
+  const d = OPS.definirAparencia(base(), { blocos: { projetos: false } }).data;
+  assert.deepEqual(d.aparencia.blocos, { ...todos, projetos: false });
+  const d2 = OPS.definirAparencia(d, { blocos: { relogio: false } }).data;
+  assert.deepEqual(d2.aparencia.blocos, { ...todos, projetos: false, relogio: false });
+  assert.throws(() => OPS.definirAparencia(base(), { blocos: { projetos: 'nao' } }), OpError);
+  assert.throws(() => OPS.definirAparencia(base(), { blocos: { outro: true } }), OpError);
+  assert.throws(() => OPS.definirAparencia(base(), { blocos: [] }), OpError);
+});
+
+function comSistemas() {
+  const d = base();
+  const mk = (id, nome, fase, extra = {}, status = 'ativo', progresso = { tipo: 'manual', manual: 1 }) => ({
+    id, nome, status, mostrarNoWallpaper: false, progresso, etapas: [], prazos: [],
+    sistema: { descricao: 'desc ' + nome, fase, noWallpaper: true, ...extra },
+  });
+  d.projetos.push(
+    mk('s1', 'Zeta', 'dev', {}, 'ativo', { tipo: 'contagem', feitos: 4, total: 17 }),
+    mk('s2', 'Alfa2', 'producao', { urls: ['https://a.com'] }),
+    mk('s3', 'Beta2', 'beta', { repo: 'dono/b' }, 'aguardando'),
+    mk('s4', 'Ideia', 'ideia'),
+    mk('s5', 'Velho', 'producao', {}, 'arquivado'),
+    mk('s6', 'Gama', 'dev'),
+  );
+  d.projetos.push({ ...mk('s7', 'Fora', 'producao'), sistema: { descricao: 'x', fase: 'producao', noWallpaper: false } });
+  return d;
+}
+
+test('visaoWallpaper: sistemas ordenados por fase e nome, máx 4 + extras, sprint, arquivado fora', () => {
+  const v = visaoWallpaper(comSistemas(), HOJE);
+  assert.deepEqual(v.sistemas.map((s) => s.nome), ['Alfa2', 'Beta2', 'Gama', 'Zeta']);
+  assert.equal(v.sistemasExtras, 1);
+  const zeta = v.sistemas.find((s) => s.nome === 'Zeta');
+  assert.deepEqual(zeta, { projetoId: 's1', nome: 'Zeta', descricao: 'desc Zeta', fase: 'dev', sprint: 'S05', temUrl: false });
+  assert.deepEqual(v.sistemas[0], { projetoId: 's2', nome: 'Alfa2', descricao: 'desc Alfa2', fase: 'producao', temUrl: true });
+  assert.equal(v.sistemas[1].repo, 'dono/b');
+  assert.equal(v.sistemas[1].sprint, undefined);
+  assert.equal(v.sistemas.some((s) => s.nome === 'Velho'), false);
+  assert.deepEqual(v.blocos, { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true });
+});
+
+test('visaoWallpaper: sem sistemas lista vazia e extras 0; aguardando incluído', () => {
+  const v = visaoWallpaper(base(), HOJE);
+  assert.deepEqual(v.sistemas, []);
+  assert.equal(v.sistemasExtras, 0);
+  const d = comSistemas();
+  d.projetos = d.projetos.filter((p) => p.id === 's3');
+  assert.equal(visaoWallpaper(d, HOJE).sistemas[0].nome, 'Beta2');
 });
