@@ -212,7 +212,8 @@ test('modo configuração: 503 na API, estáticos ok; wizard cria tudo e sai do 
     for (const rota of ['/api/dados', '/api/config', '/api/wallpaper', '/api/hoje', '/api/inicio', '/api/semana', '/api/sistemas', '/api/docs', '/api/eventos']) {
       const r = await fetch(base + rota);
       assert.equal(r.status, 503, rota);
-      assert.deepEqual(await r.json(), { erro: 'configuração pendente', configurar: true });
+      assert.deepEqual(await r.json(), { erro: 'configuração pendente', configurar: true, tentarEmMs: 30000 });
+      assert.equal(r.headers.get('retry-after'), '30');
     }
     for (const rota of ['/api/op/marcarTarefa', '/api/captura', '/api/semana/relatorio']) {
       const r = await postar(base, rota, {});
@@ -280,7 +281,7 @@ test('modo configuração: 503 na API, estáticos ok; wizard cria tudo e sai do 
     assert.equal(w.blocos.projetos, false);
     const op = await postar(base, '/api/op/adicionarTarefa', { texto: 'primeira', data: localDate() });
     assert.equal(op.status, 200);
-    assert.equal((await postar(base, '/api/configuracao', { dataDir })).status, 409);
+    assert.equal((await postar(base, '/api/configuracao', { dataDir })).status, 200); // mesma pasta: reconfiguração válida
     assert.ok(fs.existsSync(path.join(dataDir, '.constancia', 'logs', 'constancia.log')));
   } finally {
     await s.fechar();

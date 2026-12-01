@@ -252,7 +252,10 @@ export function createStore(dataDir, {
       return dados;
     },
 
-    onChange(cb) { ouvintes.add(cb); },
+    onChange(cb) {
+      ouvintes.add(cb);
+      return () => { ouvintes.delete(cb); }; // cancela a inscrição
+    },
 
     fechar() {
       fechado = true;
