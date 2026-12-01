@@ -258,3 +258,54 @@ test('ajuda e sem argumentos mostram os comandos; comando mal formado dá 1', as
     assert.equal((await cli('fechei', '--resumo')).codigo, 1);
   });
 });
+
+test('feito casa acentos e caixa ("RELATÓRIO" acha "relatório")', async () => {
+  const dados = dadosIniciais();
+  dados.tarefas.push({ id: 'tx', texto: 'Enviar RELATÓRIO mensal', data: localDate(), projetoId: 'exemplo', feita: false });
+  await comServidor(async ({ cli, lerDados }) => {
+    const r = await cli('feito', 'relatório');
+    assert.equal(r.codigo, 0, r.erro);
+    assert.equal(lerDados().tarefas.find((t) => t.id === 'tx').feita, true);
+  }, dados);
+});
+
+test('feito --etapa em projeto sem etapas dá erro claro, sem travar', async () => {
+  const dados = dadosIniciais();
+  delete dados.projetos[0].etapas;
+  await comServidor(async ({ cli }) => {
+    const r = await cli('feito', 'algo', '--etapa', '#exemplo');
+    assert.equal(r.codigo, 1);
+    assert.match(r.erro, /Nenhuma etapa/);
+  }, dados);
+});
+
+test('opção com valor não engole a próxima --opção', async () => {
+  await comServidor(async ({ cli, d }) => {
+    const antes = bruto(d);
+    const r = await cli('fechei', '#exemplo', '--resumo', '--json');
+    assert.equal(r.codigo, 1);
+    assert.match(JSON.parse(r.saida).erro, /falta o valor de --resumo/);
+    assert.equal(bruto(d), antes);
+  });
+});
+
+test('--json vale mesmo quando os argumentos são inválidos', async () => {
+  await comServidor(async ({ cli }) => {
+    const r = await cli('hoje', '--naoexiste', '--json');
+    assert.equal(r.codigo, 1);
+    assert.equal(JSON.parse(r.saida).ok, false);
+    assert.equal(r.erro, '');
+  });
+});
+
+test('servidor que não responde em 5 s: código 2 com mensagem clara', async () => {
+  const saida = coletor();
+  const erro = coletor();
+  const fetchFn = async (_u, opt) => {
+    assert.ok(opt.signal, 'deve passar um AbortSignal');
+    const e = new Error('timeout'); e.name = 'TimeoutError'; throw e;
+  };
+  const codigo = await executarCli(['hoje'], { baseUrl: 'http://127.0.0.1:1', saida, erro, fetchFn });
+  assert.equal(codigo, 2);
+  assert.match(erro.texto, /não respondeu/);
+});

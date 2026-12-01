@@ -59,8 +59,8 @@ function lerArgumentos(argv) {
     const [nome, ...resto] = a.slice(2).split('=');
     if (COM_VALOR.has(nome)) {
       if (resto.length) opcoes[nome] = resto.join('=');
-      else if (i + 1 < argv.length) { opcoes[nome] = String(argv[i + 1]); i += 1; }
-      else throw new ErroCli(`A opção --${nome} precisa de um valor.`);
+      else if (i + 1 < argv.length && !String(argv[i + 1]).startsWith('--')) { opcoes[nome] = String(argv[i + 1]); i += 1; }
+      else throw new ErroCli(`falta o valor de --${nome}`);
     } else if (SEM_VALOR.has(nome)) {
       opcoes[nome] = true;
     } else {
@@ -88,8 +88,12 @@ function criarCliente(baseUrl, fetchFn) {
         method: metodo,
         headers: cabecalhos,
         body: corpo === undefined ? undefined : JSON.stringify(corpo),
+        signal: AbortSignal.timeout(5000),
       });
-    } catch {
+    } catch (e) {
+      if (e?.name === 'TimeoutError' || e?.name === 'AbortError') {
+        throw new ErroCli(`O Constância não respondeu em 5 segundos (${url.host}). Veja se o painel travou e tente de novo.`, 2);
+      }
       throw new ErroCli(
         `Parece que o Constância não está rodando em ${url.host}. Inicie o painel (npm start na pasta do projeto) e tente de novo.`,
         2,
@@ -220,7 +224,7 @@ async function cmdFeito(ctx, posicionais) {
     const rotulo = opcoes.etapa ? 'etapa' : 'prazo';
     if (!marca) throw new ErroCli(`Com --${rotulo} informe o #projeto (ex.: constancia feito "${busca}" --${rotulo} #projeto).`);
     const proj = acharProjeto(dados.projetos || [], marca);
-    const itens = (opcoes.etapa ? proj.etapas : proj.prazos || []).filter((i) => !(opcoes.etapa ? i.feita : i.feito));
+    const itens = (opcoes.etapa ? proj.etapas || [] : proj.prazos || []).filter((i) => !(opcoes.etapa ? i.feita : i.feito));
     const item = escolher(itens, busca, rotulo, (i) => `${i.texto}${i.data ? ` (${dm(i.data)})` : ''}`);
     // Sem `hoje`: se já estivesse concluído o servidor manteria a data; aqui só entram itens em aberto.
     if (opcoes.etapa) await chamar('POST', '/api/op/marcarEtapa', { projetoId: proj.id, etapaId: item.id, feita: true });
@@ -293,10 +297,9 @@ const COMANDOS = {
 
 /** Executa o comando e devolve o código de saída (0 ok, 1 pedido inválido, 2 servidor parado). */
 export async function executarCli(argv, { baseUrl, saida = process.stdout, erro = process.stderr, fetchFn = globalThis.fetch } = {}) {
-  let json = false;
+  const json = argv.includes('--json');
   try {
     const { opcoes, posicionais } = lerArgumentos(argv);
-    json = !!opcoes.json;
     if (opcoes.ajuda || !posicionais.length || posicionais[0] === 'ajuda') {
       saida.write(AJUDA);
       return 0;
