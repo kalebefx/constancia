@@ -1,13 +1,23 @@
 {
-  "name": "painel-dev",
-  "version": "0.1.0",
+  "name": "constancia",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Painel pessoal local + wallpaper de desktop, sem dependências.",
+  "description": "Painel pessoal local e wallpaper de desktop para quem programa. Sem dependências, seus dados ficam no seu PC.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/OWNER/constancia.git"
+  },
+  "bin": {
+    "constancia": "scripts/constancia.js"
+  },
   "scripts": {
     "start": "node src/server.js",
     "test": "node --test",
     "seed": "node scripts/seed.js"
   },
-  "engines": { "node": ">=24" }
+  "engines": {
+    "node": ">=24"
+  }
 }

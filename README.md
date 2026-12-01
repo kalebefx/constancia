@@ -1,164 +1,213 @@
-# painel-dev
+# Constância
 
-Um painel pessoal que roda só no seu computador, mais um papel de parede de desktop
-que mostra o que importa (relógio, projetos, prazos, contribuições do GitHub).
-Não tem dependências: só o Node.js.
+Um painel pessoal e um papel de parede de desktop para quem programa. Roda **só no seu computador**, sem login, sem nuvem
+e sem dependências (só o Node.js). Seus dados ficam numa pasta sua, em arquivos que você consegue abrir e ler.
 
-## O que é
+![O painel](docs/img/painel.png)
 
-Um servidor local (`http://127.0.0.1:3000`) com duas telas:
+![O wallpaper](docs/img/wallpaper.png)
 
-- **Painel** (`/painel/`), com as abas: **Início**, **Hoje**, **Projetos**, **Metas**, **Documentos** e **Aparência**.
-- **Wallpaper** (`/wallpaper/`): tela somente leitura, feita para ser exibida como papel de parede pelo Lively Wallpaper.
+## O que tem
 
-## Requisitos
+- **Painel** (`/painel/`): Início, Hoje, Projetos, Prazos, Semana, Documentos e Aparência.
+- **Wallpaper** (`/wallpaper/`): tela somente leitura, feita para o [Lively Wallpaper](https://rocksdanister.com/lively/). Mostra relógio, a grade de constância (suas contribuições no GitHub), os seus **sistemas** com status ao vivo, projetos, prazos e o que está **tocando agora**.
+- **Captura rápida** (`Ctrl+K`): anote uma tarefa, prazo ou ideia em uma linha, em português, de qualquer aba.
+- **Comando `constancia`**: faz o mesmo pelo terminal.
+- **Revisão da semana**: o que você concluiu, o que ficou para trás e um relatório em Markdown.
 
-- Windows 10 ou 11
-- Node.js 24 ou mais novo (`node --version` para conferir)
+## Instalação em 3 passos
 
-## Configuração inicial
+Precisa de Windows 10 ou 11. O Node.js 22 ou mais novo é conferido pelo instalador (que oferece instalar pelo `winget`).
 
-1. Copie `config.example.json` para `config.json` (ele não vai para o git) e ajuste:
-
-   ```json
-   {
-     "dataDir": "C:\\Users\\SEU_USUARIO\\Desktop\\Assistente Pessoal",
-     "port": 3000,
-     "githubUser": "seu-usuario-github",
-     "nome": "Seu nome"
-   }
-   ```
-
-   | Campo | Para que serve | Se ficar de fora |
-   | --- | --- | --- |
-   | `dataDir` | Pasta onde ficam seus dados (veja "Onde ficam os dados"). | `Desktop\Assistente Pessoal` dentro da sua pasta de usuário. |
-   | `port` | Porta do servidor. | `3000` |
-   | `githubUser` | Seu usuário do GitHub, para a grade de contribuições do wallpaper. | Vazio: o bloco do GitHub fica desligado e nada é buscado na internet. |
-   | `nome` | Como o painel te chama ("Boa tarde, Maria", marca `~/maria`). | Vazio: só "Boa tarde" e marca `~/painel`. |
-
-   Em JSON, cada barra invertida precisa ser escrita duas vezes (`\\`); também funcionam barras normais (`C:/Users/SEU_USUARIO/...`).
-
-2. Crie os dados iniciais (só se ainda não existir `dados.json`; o comando se recusa a sobrescrever):
+1. **Baixe** o projeto: `git clone <url do repositório>` ou baixe o zip do GitHub (Code > Download ZIP) e extraia numa pasta que você não vá apagar (ex.: `C:\Programas\constancia`).
+2. **Instale**: abra o PowerShell nessa pasta e rode
 
    ```
-   npm run seed
+   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
    ```
 
-   Ele grava um **exemplo genérico** (um "Projeto Exemplo", "Estudos", um projeto aguardando, uma ideia,
-   uma tarefa de hoje, uma recorrente e alguns prazos) só para você conhecer o painel. Edite ou apague à vontade.
+   Para só ver o que ele faria, sem mudar nada: acrescente `-Simular`.
+3. **Responda o assistente de boas-vindas** que abre no navegador (veja "Primeiro uso").
 
-3. Inicie o servidor:
+O instalador:
 
-   ```
-   npm start
-   ```
+- confere o Node (e oferece `winget install OpenJS.NodeJS.LTS`, perguntando antes);
+- cria o atalho **Constância (servidor)** na inicialização do Windows, para o servidor subir sozinho e escondido;
+- cria o atalho **Constância** no Menu Iniciar com a tecla global **`Ctrl+Alt+P`**, que abre o painel numa janela de app do Edge (ou no navegador padrão, se não houver Edge);
+- cria o comando `constancia` em `%LOCALAPPDATA%\Constancia\bin` e **pergunta** se pode pôr essa pasta no PATH do seu usuário (`-SemPath` pula essa pergunta);
+- sobe o servidor, abre o painel e mostra os passos do Lively.
 
-   Abra <http://127.0.0.1:3000/painel/> no navegador.
+Opções: `-Simular` (só mostra), `-Remover` (desfaz tudo), `-SemPath`.
 
-4. Para rodar os testes:
+## Primeiro uso
 
-   ```
-   npm test
-   ```
+Sem `config.json`, o servidor sobe em "modo configuração" e o painel abre um assistente de boas-vindas. Ele pergunta:
 
-## Iniciar junto com o Windows
+1. seu nome (para a saudação);
+2. seu usuário do GitHub (opcional; é testado na hora e serve para a grade de constância);
+3. a pasta de dados (padrão: `Documentos\Constância`);
+4. se você quer começar **vazio** ou **com um exemplo** para conhecer o painel;
+5. quais blocos aparecem no wallpaper.
 
-O script `scripts/instalar-inicializacao.ps1` cria um atalho na pasta Inicializar do Windows
-que roda o servidor escondido (sem janela). Rode no PowerShell, na pasta do projeto:
+Ao concluir, ele grava o `config.json`, cria a pasta de dados e leva você ao Início. Nenhum JSON para editar. Dá para refazer tudo depois em **Aparência > Configurações**.
 
-```
-powershell -ExecutionPolicy Bypass -File scripts/instalar-inicializacao.ps1
-```
+## Lively Wallpaper
 
-Opções:
+1. Instale o Lively (Microsoft Store ou GitHub do projeto).
+2. No Lively, clique em **+** (Adicionar papel de parede) e escolha o arquivo `scripts\lively\wallpaper-local.html` desta pasta.
+3. Escolha o monitor principal. No outro monitor, use uma imagem comum.
+4. **Para o "Tocando agora" aparecer**, ligue a entrada do mouse nos papéis de parede do Lively (Configurações > Papel de parede > Entrada: Mouse). Sem isso o Lively não repassa os cliques e movimentos para a página, e os controles de mídia ficam sem resposta.
 
-| Opção | O que faz |
+**Por que um arquivo e não o endereço?** No logon, o Lively costuma abrir antes do servidor. O `wallpaper-local.html` mostra um fundo escuro discreto enquanto espera, testa o servidor a cada 2 segundos e troca sozinho para o wallpaper de verdade quando ele responde. Se o servidor cair depois, o wallpaper continua na tela e se reconecta.
+
+Se mudou a porta, acrescente `?porta=NUMERO` ao arquivo (ex.: `wallpaper-local.html?porta=3100`) ou troque o `3000` da linha `var porta = ...` no arquivo.
+
+### Blocos do wallpaper
+
+Em **Aparência > O que aparece no wallpaper** você liga ou desliga, com prévia ao vivo:
+
+| Bloco | O que mostra |
 | --- | --- |
-| (nenhuma) | Cria o atalho `painel-dev.lnk` (se já existir, é recriado). |
-| `-Remover` | Apaga o atalho. |
-| `-Simular` | Só mostra o que faria, sem alterar nada. |
-| `-IniciarAgora` | Além de criar o atalho, inicia o servidor agora e testa se ele respondeu (até 10 s). |
+| Relógio | Hora e data |
+| Constância | Grade de contribuições do GitHub (precisa do usuário do GitHub) |
+| Sistemas | Faixa com até 4 sistemas e o status de cada um |
+| Projetos | Seus projetos e etapas |
+| Prazos | Próximos prazos |
 
-Para parar o servidor manualmente, rode no PowerShell (troque 3000 se mudou a porta):
+### Tocando agora
+
+O bloco mostra a música ou o vídeo que está tocando, lido dos controles de mídia do Windows (os mesmos da tela de volume), então funciona com qualquer player que se registre ali, como navegadores e apps de música. Essa leitura é feita **no seu computador**, pelo servidor local, e não é enviada para lugar nenhum.
+
+## Captura rápida (`Ctrl+K`)
+
+Abra com `Ctrl+K` (ou `/`, fora de campos de texto) em qualquer aba, ou pelo botão **+** no topo. Escreva uma linha; enquanto digita, uma prévia mostra o que será criado. `Enter` confirma, `Esc` cancela. Depois de salvar, um aviso oferece **Desfazer**.
+
+| Você escreve | O que cria |
+| --- | --- |
+| `comprar café` | tarefa para hoje |
+| `revisar PR amanhã !` | tarefa para amanhã, prioridade alta |
+| `estudar testes seg #meuapp` | tarefa na próxima segunda, ligada ao projeto `meuapp` |
+| `prazo: lançar versão 1 15/03 #meuapp` | prazo (precisa de data e de projeto) |
+| `etapa: configurar CI #meuapp` | etapa do projeto (a data, se houver, vira o prazo da etapa) |
+| `ideia: app de receitas` | projeto novo com status "ideia" |
+| `rotina: alongar todo dia` | tarefa recorrente (`todo dia`, `dias úteis` ou `seg qua sex`) |
+| `nota: backend pronto, falta o deploy #meuapp` | substitui a nota (estado atual) do projeto |
+
+Regras:
+
+- **Datas**: `hoje`, `amanhã`, `depois de amanhã`, `seg` a `dom` (sempre o próximo), `dd/mm`, `dd/mm/aaaa`, `em N dias`. Sem diferenciar maiúsculas e acentos.
+- **Projeto**: `#termo` casa com o id ou com o começo de uma palavra do nome. Se for ambíguo ou não existir, a prévia mostra as opções.
+- **`!`** sozinho marca prioridade alta.
+- O prefixo (`prazo:`, `etapa:`...) vale só no começo da linha; o resto vira o texto.
+- Se faltar algo obrigatório, a prévia diz o que falta e não deixa salvar.
+
+## Comando `constancia`
+
+Fala com o servidor local, então tudo vai para o histórico e atualiza o painel e o wallpaper na hora. Com o servidor desligado, ele avisa e sai sem tocar em arquivo nenhum.
 
 ```
-Get-NetTCPConnection -LocalPort 3000 | ForEach-Object { Stop-Process -Id $_.OwningProcess }
+constancia "prazo: lançar versão 1 15/03 #meuapp"   captura (mesma sintaxe do Ctrl+K)
+constancia hoje                                     tarefas de hoje e atrasadas
+constancia prazos                                   próximos prazos
+constancia projetos                                 projetos com id, status e progresso
+constancia feito "café"                             conclui a tarefa que casa com o trecho
+constancia feito --etapa "configurar CI" #meuapp    conclui uma etapa (ou --prazo)
+constancia progresso #meuapp 40                     define o progresso (0 a 100, ou número de itens feitos)
+constancia fechei #meuapp --resumo "login pronto" --progresso 40 --nota "falta o deploy"
 ```
 
-Isso encerra só o processo que usa a porta do painel (e não todos os `node` abertos).
+- `--simular` mostra só como o texto seria interpretado, sem criar nada.
+- `--json` troca a saída por JSON, para scripts e ferramentas.
+- `constancia feito` nunca adivinha: se o trecho casar com zero ou mais de uma tarefa, ele lista os candidatos com o id e sai com erro.
 
-## Lively Wallpaper, passo a passo
+Se você não pôs a pasta no PATH durante a instalação, chame pelo caminho completo (`%LOCALAPPDATA%\Constancia\bin\constancia.cmd`) ou rode a instalação de novo e responda `s`.
 
-1. Instale o **Lively Wallpaper** pela Microsoft Store (ou baixe no GitHub do projeto).
-2. Abra o Lively e clique em **Adicionar papel de parede** (o botão "+").
-3. Escolha **arquivo** e selecione `scripts\lively\wallpaper-local.html` (dentro da pasta deste projeto).
-4. Escolha o **monitor principal** quando o Lively perguntar onde aplicar.
-5. No segundo monitor, use uma imagem comum (papel de parede normal do Windows ou uma imagem no próprio Lively).
+## Sistemas
 
-**Por que um arquivo e não o endereço?** No logon, o Lively costuma abrir antes de o servidor subir.
-Com o endereço `http://127.0.0.1:3000/wallpaper/` direto, ele mostraria uma página de erro e ficaria assim.
-O `wallpaper-local.html` funciona sem o servidor: mostra o mesmo fundo escuro (com um discreto
-"aguardando o painel…") e testa o servidor a cada 2 segundos; quando ele responde, troca sozinho para o
-wallpaper de verdade. Se o servidor cair depois, o wallpaper continua na tela e se reconecta sozinho
-(tenta de novo com intervalos crescentes).
+Qualquer projeto pode ser um **sistema** (no detalhe do projeto, seção "Sistema"): descrição, fase (ideia, dev, beta, produção), endereços e repositório (`dono/nome`). Eles aparecem numa faixa discreta no wallpaper, logo abaixo da grade de constância:
 
-Se você mudou a porta, o arquivo aceita `?porta=NUMERO` no fim (ex.: `wallpaper-local.html?porta=3100`).
-Se o Lively não deixar acrescentar isso ao arquivo, abra o `wallpaper-local.html` num editor de texto e troque
-o `3000` da linha `var porta = ...` pela sua porta.
+- uma bolinha de status: verde (online ou local), amarela (em dev ou beta), vermelha (fora do ar);
+- nome e descrição, e embaixo o detalhe: `online · 140 ms`, `em dev · S05 · commit há 1d`.
 
-## "Fechei por hoje"
+O servidor testa os endereços a cada 5 minutos (timeout de 8 s; "fora do ar" só depois de 2 falhas seguidas) e o último commit pelo GitHub a cada 30 minutos, sem token, respeitando o limite da API. Falhas de rede nunca travam o painel. Mostra até 4 sistemas e um "+N" para o resto.
 
-Existe um `CLAUDE.md` na pasta `Desktop\Projetos`. Ele diz a qualquer sessão do Claude aberta
-dentro de um projeto que, quando você disser "fechei por hoje", ela deve:
+## Prazos e Semana
 
-1. atualizar o acompanhamento do próprio projeto;
-2. atualizar o projeto no `dados.json` (progresso, etapas, prazos, nota);
-3. anotar uma linha no `registro.jsonl`.
-
-Assim o painel e o wallpaper refletem o trabalho do dia sem você abrir o painel para editar.
-O servidor percebe a mudança no arquivo e atualiza as telas sozinho.
+- **Prazos** reúne as datas importantes dos seus projetos, com a lista de próximos prazos no Início e no wallpaper.
+- **Semana** (a qualquer momento, em destaque no domingo) mostra o que foi concluído, tarefas adiadas 3 vezes ou mais, prazos atrasados e projetos sem nenhuma ação na semana. **Gerar relatório** cria `relatorios/AAAA-MM-DD.md` na sua pasta de dados, com o concluído por projeto, o que ficou para trás e espaços em branco para você completar. Nunca sobrescreve um relatório existente.
 
 ## Onde ficam os dados
 
-Tudo fica na pasta `dataDir`, nunca no repositório:
+Tudo fica na sua pasta de dados (escolhida no primeiro uso), nunca no repositório:
 
-- `dados.json`: projetos, tarefas, prazos, recorrentes e aparência;
-- `registro.jsonl`: histórico de operações, uma linha por ação;
-- `github-cache.json`: último resultado das contribuições do GitHub;
-- `wallpaper/`: as fotos da galeria da aba Aparência (várias fotos; o wallpaper usa a selecionada
-  ou troca sozinho entre elas, todo dia ou a cada hora, se a troca automática estiver ligada);
-- `painel-dev.log`: avisos e erros do servidor (inclusive quando ele roda escondido, sem janela);
-- `dados.json.invalido-AAAAMMDD-HHMMSS`: cópias de segurança de um `dados.json` com erro (veja abaixo);
-- seus documentos `.md`, listados na aba Documentos.
+```
+<pasta de dados>/
+  dados.json            fonte de verdade (projetos, tarefas, prazos, aparência)
+  registro.jsonl        histórico de ações
+  LEIA-ME.md            explica a pasta (criado no primeiro uso)
+  documentos/           notas .md (aba Documentos)
+  relatorios/           relatórios da semana
+  fotos/                galeria do wallpaper
+  .constancia/          interno, não mexa
+    cache/              github.json, sistemas.json
+    logs/               constancia.log
+    backups/            cópias antes de migrar ou de gravar sobre um arquivo quebrado
+```
 
-Variáveis de ambiente `PAINEL_DATA_DIR` e `PAINEL_PORT` têm prioridade sobre o `config.json`.
+O `config.json` (na pasta do código, ignorado pelo git) guarda:
+
+| Campo | Para que serve | Se ficar de fora |
+| --- | --- | --- |
+| `dataDir` | Pasta de dados | Definida pelo assistente de boas-vindas |
+| `docsDir` | Pasta dos documentos `.md` da aba Documentos | `<dataDir>/documentos` |
+| `port` | Porta do servidor | `3000` |
+| `githubUser` | Usuário do GitHub (grade de constância e commits) | Vazio: nada é buscado no GitHub |
+| `nome` | Como o painel te chama | Vazio: só "Boa tarde" |
+
+As variáveis de ambiente `PAINEL_DATA_DIR` e `PAINEL_PORT` têm prioridade sobre o `config.json`.
+
+## Privacidade
+
+- O servidor escuta **apenas em `127.0.0.1`**: só o seu computador acessa. Não há conta, login nem telemetria.
+- Requisições vindas de outros sites e tentativas de DNS rebinding são bloqueadas (checagem de Host, Origin e tipo de conteúdo).
+- Seus projetos, tarefas, fotos e documentos ficam só na sua pasta de dados.
+- A internet só é usada para o que **você liga**: a grade de contribuições e os commits (API pública do GitHub, sem token, só se você informar um usuário) e a checagem dos endereços dos seus sistemas. O "Tocando agora" lê o Windows localmente.
+- O repositório não contém dados pessoais, e o `config.json` é ignorado pelo git.
+
+## Atualizando
+
+```
+powershell -ExecutionPolicy Bypass -File .\atualizar.ps1
+```
+
+Se a pasta for um clone git, ele faz `git pull`; senão baixa a última versão do GitHub por cima do código (o `config.json` é preservado). Depois reinicia o servidor. Seus dados ficam fora da pasta do código e não são tocados. Use `-Simular` para só ver o que ele faria.
+
+### Atualizando da v0.1
+
+A v0.1 se chamava `painel-dev` e guardava tudo solto na pasta de dados (`github-cache.json`, `painel-dev.log`, `wallpaper/`, cópias `dados.json.invalido-*`). Basta atualizar e deixar o servidor subir: ele **migra sozinho** para o layout novo, sem perder nenhum arquivo, e rodar a migração de novo não faz nada. O instalador também troca o atalho antigo `painel-dev.lnk` pelo novo "Constância (servidor)".
+
+## Desinstalando
+
+```
+powershell -ExecutionPolicy Bypass -File .\desinstalar.ps1
+```
+
+Remove os atalhos, o comando, a entrada do PATH e para o servidor. Pergunta se você quer apagar a pasta de dados (o padrão é **não**). Dá para ver antes com `-Simular`. A pasta do código não é apagada.
+
+## Usando com o Claude Code (opcional)
+
+Se você usa o Claude Code, dá para criar um "fechei por hoje": você diz a frase e o Claude registra o dia no painel pelo comando `constancia`. Modelo de `CLAUDE.md` pronto em [docs/claude-code.md](docs/claude-code.md).
 
 ## Problemas comuns
 
-- **A porta 3000 está ocupada.** Se o painel já está rodando, a segunda instância sai sozinha (isso é normal).
-  Se for outro programa, mude `port` no `config.json` e use `?porta=` no arquivo do Lively.
-  Para ver quem usa a porta: `Get-NetTCPConnection -LocalPort 3000`.
-- **Banner "dados.json com erro".** O arquivo foi editado à mão e ficou com erro de sintaxe. O painel continua mostrando
-  os últimos dados válidos. Corrija o JSON e salve; o aviso some sozinho. Se você fizer uma mudança no painel antes
-  de corrigir, ele grava os dados mostrados, mas antes guarda uma cópia do arquivo quebrado como
-  `dados.json.invalido-AAAAMMDD-HHMMSS` na mesma pasta, então nada do que você digitou se perde.
-  Detalhes em `painel-dev.log`.
-- **Banner "dados.json não encontrado em …".** A pasta do `dataDir` está errada ou ainda não tem dados.
-  Confira o `config.json` ou rode `npm run seed`. Enquanto isso o painel não grava nada (para não criar uma pasta vazia
-  no lugar errado). Se a pasta aparecer depois (por exemplo, um disco que demorou a montar), o servidor percebe
-  sozinho em até 10 segundos.
-- **GitHub offline ou sem internet.** O wallpaper continua mostrando relógio, projetos e prazos; a grade de contribuições
-  usa o último cache ou simplesmente não aparece. Nunca vira erro. Depois de uma falha, o servidor tenta de novo em
-  10 minutos. Com `githubUser` vazio, a grade não aparece e nada é buscado.
-- **Wallpaper em branco.** Confira se o servidor está no ar: abra <http://127.0.0.1:3000/api/saude>.
-  Deve responder `{"ok":true,...}`. Se o Lively aponta para o endereço em vez do arquivo `wallpaper-local.html`,
-  troque para o arquivo (veja a seção do Lively).
+- **A porta 3000 está ocupada.** Se o Constância já está rodando, a segunda instância sai sozinha (normal). Se for outro programa, mude `port` no `config.json` (e use `?porta=` no arquivo do Lively). Para ver quem usa a porta: `Get-NetTCPConnection -LocalPort 3000`.
+- **Banner "dados.json com erro".** O arquivo foi editado à mão e ficou com erro de sintaxe. O painel mostra os últimos dados válidos; corrija o JSON e o aviso some sozinho. Se você mudar algo antes, o arquivo quebrado é guardado em `.constancia/backups/` e nada se perde.
+- **GitHub offline ou sem internet.** O wallpaper continua com relógio, projetos e prazos; a grade usa o último cache ou some. Nunca vira erro.
+- **Wallpaper em branco.** Abra <http://127.0.0.1:3000/api/saude>: deve responder `{"ok":true,...}`. Confirme que o Lively aponta para o arquivo `wallpaper-local.html`, não para o endereço.
+- **`Ctrl+Alt+P` não abre nada.** O atalho vem do Menu Iniciar; rode o `instalar.ps1` de novo. Alguns programas capturam essa combinação.
+- **O comando `constancia` não é reconhecido.** Abra um terminal novo (o PATH só vale para terminais abertos depois) ou chame pelo caminho completo.
+- **O PowerShell recusa rodar o script.** Use o comando completo com `-ExecutionPolicy Bypass`, como nos exemplos acima.
 
-## Segurança e privacidade
+## Desenvolvimento e contribuições
 
-O servidor escuta apenas em `127.0.0.1`, então só o seu computador acessa. Requisições vindas de outros sites
-(mesma origem apenas) e tentativas de DNS rebinding são bloqueadas.
-
-O repositório não contém dados pessoais: seus projetos, tarefas, fotos, documentos e o cache do GitHub ficam só na
-pasta `dataDir`, e o `config.json` (com seu nome, usuário do GitHub e caminho da pasta) é ignorado pelo git.
-O `npm run seed` grava apenas o exemplo genérico.
+`npm start` sobe o servidor, `npm test` roda os testes (`node --test`). Veja o [CONTRIBUTING.md](CONTRIBUTING.md) e o [CHANGELOG.md](CHANGELOG.md). Licença [MIT](LICENSE).
