@@ -336,3 +336,43 @@ test('config.json já existente: servidor sobe em modo normal mesmo com configPa
     } finally { await s.fechar(); }
   } finally { limpar(raiz); }
 });
+
+test('corpo JSON que não é UTF-8 válido: 400; "Constância" vira id constancia', async () => {
+  await comServidor({}, async (base) => {
+    const latin1 = Buffer.from('{"op":"x","nome":"Constância"}', 'latin1');
+    const r = await fetch(base + '/api/op/adicionarProjeto', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: latin1 });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).erro, /UTF-8/);
+    const ok = await postar(base, '/api/op/adicionarProjeto', { nome: 'Constância', progresso: { tipo: 'manual', manual: 0 } });
+    assert.equal(ok.status, 200);
+    const { dados } = await ok.json();
+    assert.ok(dados.projetos.some((p) => p.id === 'constancia'));
+  });
+});
+
+test('documentos: layout padrão lista documentos/ e relatorios/; docsDir ausente dá 404', async () => {
+  await comServidor({}, async (base, d) => {
+    fs.mkdirSync(path.join(d, 'documentos'), { recursive: true });
+    fs.mkdirSync(path.join(d, 'relatorios'), { recursive: true });
+    fs.writeFileSync(path.join(d, 'documentos', 'a.md'), '# a');
+    fs.writeFileSync(path.join(d, 'relatorios', 'semana.md'), '# sem');
+    const lista = await (await fetch(base + '/api/docs')).json();
+    assert.deepEqual(lista.map((x) => x.caminho), ['a.md', 'relatorios/semana.md']);
+    assert.equal(await (await fetch(base + '/api/doc?caminho=relatorios/semana.md')).text(), '# sem');
+    const put = await fetch(base + '/api/doc?caminho=relatorios/semana.md', { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: Buffer.from('# novo é', 'utf8') });
+    assert.equal(put.status, 204);
+    assert.equal(fs.readFileSync(path.join(d, 'relatorios', 'semana.md'), 'utf8'), '# novo é');
+    assert.equal((await fetch(base + '/api/doc?caminho=relatorios/../dados.json')).status, 400);
+    assert.equal((await fetch(base + '/api/doc?caminho=relatorios/x.txt')).status, 400);
+    const ruim = await fetch(base + '/api/doc?caminho=a.md', { method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: Buffer.from([0xe9, 0x20]) });
+    assert.equal(ruim.status, 400);
+  });
+  const sumida = path.join(os.tmpdir(), 'pasta-que-nao-existe-xyz');
+  await comServidor({ docsDir: sumida }, async (base) => {
+    for (const rota of ['/api/docs', '/api/doc?caminho=a.md']) {
+      const r = await fetch(base + rota);
+      assert.equal(r.status, 404, rota);
+      assert.match((await r.json()).erro, /pasta de documentos/);
+    }
+  });
+});

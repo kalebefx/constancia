@@ -77,13 +77,19 @@ function lerCorpo(req, limite) {
   });
 }
 
+const utf8Estrito = new TextDecoder('utf-8', { fatal: true });
+function decodificarUtf8(buf) {
+  try { return utf8Estrito.decode(buf); } catch { throw new HttpErro(400, 'corpo não é UTF-8 válido'); }
+}
+
 async function lerJson(req) {
   const tipo = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (tipo !== 'application/json') throw new HttpErro(415, 'Content-Type deve ser application/json.');
   const buf = await lerCorpo(req, LIMITE_JSON);
   if (buf.length === 0) return {};
+  const textoJson = decodificarUtf8(buf);
   try {
-    return JSON.parse(buf.toString('utf8'));
+    return JSON.parse(textoJson);
   } catch {
     throw new HttpErro(400, 'JSON inválido.');
   }
@@ -244,7 +250,10 @@ function gravarDadosNovos(arquivo, dados) {
 
 // Mídia inerte: o padrão de quem não passa `midia` (testes). Só a execução direta liga o ajudante do Windows.
 const MIDIA_INERTE = {
-  get: () => ({ disponivel: false, tocando: false }),
+  get: () => ({
+    disponivel: false, tocando: false, app: null, titulo: null, artista: null, album: null,
+    posicaoS: null, duracaoS: null, temCapa: false, capaVersao: null, atualizadoEm: null,
+  }),
   capa: () => null,
   comando: async () => ({ ok: false, msg: 'mídia indisponível' }),
   iniciar() {}, parar() {}, onMudou: () => () => {},
@@ -631,15 +640,27 @@ data: ${JSON.stringify(estado)}
       const dados = store.aplicar(op, args && typeof args === 'object' ? args : {});
       return enviarJson(res, 200, { dados });
     }
-    if (metodo === 'GET' && pathname === '/api/docs') return enviarJson(res, 200, listarDocs(caminhos.documentos));
+    if (metodo === 'GET' && pathname === '/api/docs') {
+      semPastaDocs();
+      const lista = listarDocs(caminhos.documentos);
+      if (!cfg.docsDir && fs.existsSync(caminhos.relatorios)) {
+        for (const d of listarDocs(caminhos.relatorios)) lista.push({ caminho: `relatorios/${d.caminho}`, pasta: d.pasta ? `relatorios/${d.pasta}` : 'relatorios' });
+        lista.sort((a, b) => (a.caminho < b.caminho ? -1 : a.caminho > b.caminho ? 1 : 0));
+      }
+      return enviarJson(res, 200, lista);
+    }
     if (metodo === 'GET' && pathname === '/api/doc') {
-      const texto = lerDoc(caminhos.documentos, url.searchParams.get('caminho'));
+      semPastaDocs();
+      const alvo = alvoDoc(url.searchParams.get('caminho'));
+      const texto = lerDoc(alvo.root, alvo.caminho);
       res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(texto);
     }
     if (metodo === 'PUT' && pathname === '/api/doc') {
+      semPastaDocs();
       const buf = await lerCorpo(req, LIMITE_JSON * 4);
-      salvarDoc(caminhos.documentos, url.searchParams.get('caminho'), buf.toString('utf8'));
+      const alvo = alvoDoc(url.searchParams.get('caminho'));
+      salvarDoc(alvo.root, alvo.caminho, decodificarUtf8(buf));
       res.writeHead(204);
       return res.end();
     }
@@ -654,6 +675,19 @@ data: ${JSON.stringify(estado)}
     }
     if (metodo === 'GET' && pathname === '/api/eventos') return eventos(req, res);
     return enviarJson(res, 404, { erro: 'Rota não encontrada.' });
+  }
+
+  // Com o layout padrão, relatorios/ aparece junto dos documentos (prefixo "relatorios/").
+  function alvoDoc(caminho) {
+    if (!cfg.docsDir && typeof caminho === 'string' && caminho.startsWith('relatorios/')) {
+      return { root: caminhos.relatorios, caminho: caminho.slice('relatorios/'.length) };
+    }
+    return { root: caminhos.documentos, caminho };
+  }
+  function semPastaDocs() {
+    let ok = false;
+    try { ok = fs.statSync(caminhos.documentos).isDirectory(); } catch { ok = false; }
+    if (!ok) throw new HttpErro(404, 'A pasta de documentos não foi encontrada. Confira o caminho nas configurações.');
   }
 
   const server = http.createServer(async (req, res) => {
