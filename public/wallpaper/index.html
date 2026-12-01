@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Wallpaper · painel-dev</title>
+<title>Wallpaper · Constância</title>
 <link rel="stylesheet" href="wallpaper.css">
 </head>
 <body>
@@ -14,18 +14,38 @@
     <div class="veu" id="veu"></div>
   </div>
 
-  <!-- centro: hora, data e constância -->
-  <main class="center on-bg">
-    <div class="clock" id="clock"><span id="hh">--</span><span class="sep">:</span><span id="mm">--</span></div>
-    <div class="date" id="date"></div>
-    <div class="bloco streak" id="streak"></div>
-  </main>
+  <!--
+    Cada bloco fica num ".pos" posicionado por aparencia.layout[bloco]:
+    x/y = ponto de âncora em % da tela; alinhar = lado do bloco que fica na âncora;
+    escala = tamanho. O conteúdo de cada bloco mora no filho ".bloco".
+  -->
+  <section class="pos on-bg" data-bloco="relogio" data-nome="relógio" aria-label="Relógio">
+    <div class="relogio">
+      <div class="clock" id="clock"><span id="hh">--</span><span class="sep">:</span><span id="mm">--</span></div>
+      <div class="date" id="date"></div>
+    </div>
+  </section>
 
-  <!-- canto superior direito: projetos -->
-  <section class="bloco projects on-bg" id="projetos" aria-label="Projetos"></section>
+  <section class="pos on-bg" data-bloco="constancia" data-nome="constância" aria-label="Constância">
+    <div class="bloco streak" id="streak" data-vazio="constância (sem dados do GitHub)"></div>
+  </section>
 
-  <!-- canto inferior direito: próximos prazos -->
-  <section class="bloco deadlines on-bg" id="prazos" aria-label="Próximos prazos"></section>
+  <section class="pos on-bg" data-bloco="sistemas" data-nome="sistemas" aria-label="Sistemas">
+    <div class="bloco sistemas" id="sistemas" data-vazio="sistemas (nenhum no wallpaper)"></div>
+  </section>
+
+  <section class="pos on-bg" data-bloco="projetos" data-nome="projetos" aria-label="Projetos">
+    <div class="bloco projects" id="projetos" data-vazio="projetos (nenhum)"></div>
+  </section>
+
+  <section class="pos on-bg" data-bloco="prazos" data-nome="prazos" aria-label="Próximos prazos">
+    <div class="bloco deadlines" id="prazos" data-vazio="prazos (nenhum)"></div>
+  </section>
+
+  <!-- "Tocando agora": o conteúdo vem de um módulo próprio; vazio = some -->
+  <section class="pos on-bg" data-bloco="midia" data-nome="tocando agora" aria-label="Tocando agora">
+    <div class="bloco midia" id="midia" data-vazio="tocando agora"></div>
+  </section>
 
   <script src="wallpaper.js" defer></script>
 </body>

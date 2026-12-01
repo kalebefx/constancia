@@ -1,4 +1,4 @@
-/* Wallpaper do painel-dev — layout do protótipo v2 aprovado, com fontes locais. */
+/* Wallpaper da Constância — blocos posicionados pelo layout do painel, fontes locais. */
 :root {
   --bg: #0F172A;
   --fg: #F8FAFC;
@@ -12,9 +12,11 @@
   --sans: 'Segoe UI Light', 'Segoe UI', system-ui, sans-serif;
   --sans-regular: 'Segoe UI', system-ui, sans-serif;
   --mono: 'Cascadia Mono', Consolas, monospace;
-  --edge: 3.2vw;
   --fade: 260ms;
   --crossfade: 600ms;
+  --mover: 450ms;
+  --txt: max(11px, .74vw);
+  --txt-mono: max(10px, .62vw);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0 }
@@ -46,13 +48,30 @@ body {
   transition: opacity var(--crossfade) ease;
 }
 
-.center, .projects, .deadlines { z-index: 1 }
+/* ---------- posição dos blocos (aparencia.layout) ----------
+   --x/--y: âncora em % da tela. Na horizontal, --ax diz qual lado do bloco fica na
+   âncora (0 esquerda, 50 centro, 100 direita). Na vertical, o ponto do bloco que fica
+   na âncora acompanha o próprio y (y 0 = borda de cima, 50 = meio, 100 = borda de baixo),
+   então um bloco nunca sai da tela por estar perto da borda. A escala parte da âncora. */
+.pos {
+  position: absolute; z-index: 1;
+  left: calc(var(--x, 50) * 1%);
+  top: calc(var(--y, 50) * 1%);
+  width: max-content;
+  transform-origin: calc(var(--ax, 50) * 1%) calc(var(--y, 50) * 1%);
+  transform: translate(calc(var(--ax, 50) * -1%), calc(var(--y, 50) * -1%)) scale(var(--escala, 1));
+  transition: left var(--mover) ease, top var(--mover) ease, transform var(--mover) ease;
+}
+.pos.desligado { display: none }
+.pos[data-alinhar="esquerda"] { text-align: left }
+.pos[data-alinhar="centro"] { text-align: center }
+.pos[data-alinhar="direita"] { text-align: right }
 
 /* sombra leve para garantir leitura sobre a foto */
 .on-bg { text-shadow: 0 1px 12px rgba(2,6,23,.55) }
 
 .label {
-  font-family: var(--mono); font-size: max(10px, .62vw); letter-spacing: .14em;
+  font-family: var(--mono); font-size: var(--txt-mono); letter-spacing: .14em;
   text-transform: uppercase; color: var(--muted);
 }
 .label b { color: var(--fg); font-weight: 500 }
@@ -61,11 +80,10 @@ body {
 .bloco { transition: opacity var(--fade) ease }
 .bloco.saindo { opacity: 0 }
 
-/* ---------- centro: hora + constância ---------- */
-.center {
-  position: absolute; left: 50%; top: 46%; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; align-items: center;
-}
+/* ---------- relógio ---------- */
+.relogio { display: flex; flex-direction: column; align-items: center }
+.pos[data-alinhar="esquerda"] .relogio, .pos[data-alinhar="esquerda"] .gh-area { align-items: flex-start }
+.pos[data-alinhar="direita"] .relogio, .pos[data-alinhar="direita"] .gh-area { align-items: flex-end }
 .clock {
   font-weight: 200; font-size: 9.5vw; line-height: .9; letter-spacing: -.02em;
   font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -74,8 +92,7 @@ body {
 @keyframes blink { 50% { opacity: .25 } }
 .date { margin-top: 1.1vw; font-size: 1.05vw; font-weight: 300; color: var(--muted); letter-spacing: .02em; min-height: 1.4em }
 
-.streak { margin-top: 3.2vw }
-.streak:empty { display: none }
+/* ---------- constância (grade do GitHub) ---------- */
 .gh-area { position: relative; display: flex; flex-direction: column; align-items: center; gap: .8vw }
 /* brilho ambiente bem sutil atrás da grade (só opacidade: barato para a GPU) */
 .gh-area::before {
@@ -98,50 +115,96 @@ body {
 .gh i.n4 { background: var(--gh4) }
 .gh i.today { outline: 1px solid var(--fg); outline-offset: 1px }
 
-/* ---------- canto superior direito: projetos ---------- */
-.projects {
-  position: absolute; top: var(--edge); right: var(--edge);
-  width: 14.5vw; display: flex; flex-direction: column; gap: .95vw;
+/* ---------- sistemas: uma linha, sem caixas ---------- */
+.sistemas { display: flex; align-items: flex-start; gap: 2.4vw; white-space: nowrap; text-align: left }
+.sis { display: flex; align-items: flex-start; gap: .55vw }
+.sis .dot {
+  flex: none; width: max(6px, .34vw); height: max(6px, .34vw); border-radius: 50%;
+  margin-top: calc(var(--txt) * .65 - max(6px, .34vw) / 2);
+  background: var(--faint);
 }
-.proj .row { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw }
+.dot.ok { background: var(--accent); box-shadow: 0 0 .45vw rgba(34,197,94,.55) }
+.dot.dev { background: var(--warn) }
+.dot.fora { background: var(--hot); box-shadow: 0 0 .45vw rgba(248,113,113,.5) }
+.dot.espera { background: var(--muted); opacity: .55 }
+.sis-nome { font-family: var(--sans-regular); font-size: var(--txt); line-height: 1.3 }
+.sis-nome .desc { color: var(--muted) }
+.sis-det {
+  margin-top: .2vw; font-family: var(--mono); font-size: max(9px, .56vw);
+  letter-spacing: .02em; color: var(--muted);
+}
+.sis-det.fora { color: var(--hot) }
+.sis-mais {
+  font-family: var(--mono); font-size: var(--txt-mono); color: var(--muted);
+  line-height: calc(var(--txt) * 1.3);
+}
+
+/* ---------- projetos ---------- */
+.projects { width: 14.5vw; display: flex; flex-direction: column; gap: .95vw }
+.proj .row { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw; text-align: left }
 .proj .name {
-  font-family: var(--sans-regular); font-size: max(11px, .74vw); font-weight: 400;
+  font-family: var(--sans-regular); font-size: var(--txt); font-weight: 400;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.proj .val { font-family: var(--mono); font-size: max(10px, .62vw); color: var(--muted); white-space: nowrap }
+.proj .val { font-family: var(--mono); font-size: var(--txt-mono); color: var(--muted); white-space: nowrap }
 .proj .val.wait { color: var(--warn) }
 .proj .line { margin-top: .38vw; height: 2px; background: rgba(148,163,184,.14); border-radius: 2px }
 .proj .line b { display: block; height: 100%; background: var(--accent); border-radius: 2px }
 .proj .line b.wait { background: var(--warn) }
 
-/* ---------- canto inferior direito: prazos ---------- */
-/* nunca menos que 64px do fundo, para não ficar sob a barra de tarefas em 1366×768 */
-.deadlines {
-  position: absolute; bottom: max(var(--edge), 64px); right: var(--edge);
-  width: 14.5vw; display: flex; flex-direction: column; gap: .6vw;
-}
-.dl { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw }
+/* ---------- prazos ---------- */
+.deadlines { width: 14.5vw; display: flex; flex-direction: column; gap: .6vw }
+.dl { display: flex; justify-content: space-between; align-items: baseline; gap: 1vw; text-align: left }
 .dl .what {
-  font-family: var(--sans-regular); font-size: max(11px, .74vw);
+  font-family: var(--sans-regular); font-size: var(--txt);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
 }
-.dl .when { font-family: var(--mono); font-size: max(10px, .62vw); color: var(--muted); white-space: nowrap }
+.dl .when { font-family: var(--mono); font-size: var(--txt-mono); color: var(--muted); white-space: nowrap }
 .dl .when em { font-style: normal; color: var(--fg); font-weight: 500 }
 .dl.soon .when em { color: var(--warn) }
 .dl.now .when em, .dl.late .when em { color: var(--hot) }
 
 .section-title { margin-bottom: .2vw }
+/* rótulos dos cantos um pouco menores que o da constância */
+.projects .label, .deadlines .label { font-size: max(9px, .54vw) }
 
 [hidden] { display: none !important }
+
+/* ---------- modo edição (?editar=1, dentro da prévia do painel) ---------- */
+.editando .pos {
+  cursor: grab; touch-action: none;
+  outline: 1px dashed rgba(248,250,252,.32); outline-offset: .5vw;
+}
+.editando .pos:hover { outline-color: rgba(248,250,252,.75) }
+.editando .pos.arrastando { cursor: grabbing; outline-color: var(--accent); transition: none; z-index: 5 }
+.editando .pos.desligado { display: block; opacity: .32 }
+.editando .pos::before {
+  content: attr(data-info); position: absolute; left: 0; bottom: 100%; margin-bottom: .9vw;
+  font: 500 max(9px, .5vw) var(--mono); letter-spacing: .06em; color: var(--muted);
+  white-space: nowrap; text-shadow: none; pointer-events: none;
+}
+.editando .bloco:empty::before {
+  content: attr(data-vazio); display: block; padding: .5vw .8vw;
+  font: max(10px, .6vw) var(--mono); color: var(--muted);
+}
+.editando .relogio, .editando .bloco { pointer-events: none }
+.alca {
+  position: absolute; bottom: -.5vw; right: -.5vw;
+  width: max(10px, .55vw); height: max(10px, .55vw);
+  transform: translate(50%, 50%) scale(calc(1 / var(--escala, 1)));
+  background: var(--fg); border-radius: 2px; opacity: .7; cursor: nwse-resize;
+}
+.pos[data-alinhar="direita"] .alca { right: auto; left: -.5vw; transform: translate(-50%, 50%) scale(calc(1 / var(--escala, 1))); cursor: nesw-resize }
+.alca:hover { opacity: 1 }
+.guia { position: fixed; z-index: 10; background: var(--accent); opacity: .8; pointer-events: none }
+.guia-v { left: 50%; top: 0; bottom: 0; width: 1px }
+.guia-h { top: 50%; left: 0; right: 0; height: 1px }
 
 @media (prefers-reduced-motion: reduce) {
   .clock .sep { animation: none }
   .gh-area::before { animation: none; opacity: .7 }
-  .foto, .veu, .bloco { transition: none }
+  .foto, .veu, .bloco, .pos { transition: none }
 }
 
 /* página oculta (Lively pausado, app em tela cheia): nada anima */
 .oculto .gh-area::before, .oculto .clock .sep { animation-play-state: paused }
-
-/* rótulos dos cantos um pouco menores que o da constância */
-.projects .label, .deadlines .label { font-size: max(9px, .54vw) }

@@ -1,6 +1,8 @@
-// Wallpaper do painel-dev: relógio, constância do GitHub, projetos e prazos.
+// Wallpaper da Constância: relógio, constância do GitHub, sistemas, projetos e prazos.
 // Leve de propósito: sem loop de animação; o relógio atualiza a cada 15 s,
 // alinhado ao minuto, e os dados só são buscados quando o servidor avisa (SSE).
+// Cada bloco é posicionado por aparencia.layout; com ?editar=1 (prévia do painel)
+// os blocos podem ser arrastados, redimensionados e realinhados.
 'use strict';
 
 const DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
@@ -12,6 +14,22 @@ const CROSSFADE_MS = 600;
 const CHECAGEM_FOTO_MS = 5 * 60_000; // troca horária/diária muda sem mexer nos dados
 const ESPERA_MIN = 1_000;
 const ESPERA_MAX = 30_000;
+
+const BLOCOS = ['relogio', 'constancia', 'sistemas', 'projetos', 'prazos', 'midia'];
+// Igual ao LAYOUT_PADRAO de src/ops.js: vale se o servidor ainda não mandar `layout`.
+const LAYOUT_PADRAO = {
+  relogio: { x: 50, y: 40, escala: 1, alinhar: 'centro' },
+  constancia: { x: 50, y: 62, escala: 1, alinhar: 'centro' },
+  sistemas: { x: 50, y: 74, escala: 1, alinhar: 'centro' },
+  projetos: { x: 96.8, y: 6, escala: 1, alinhar: 'direita' },
+  prazos: { x: 96.8, y: 88, escala: 1, alinhar: 'direita' },
+  midia: { x: 50, y: 3, escala: 1, alinhar: 'centro' },
+};
+const ALINHAMENTOS = ['esquerda', 'centro', 'direita'];
+const ANCORA_X = { esquerda: 0, centro: 50, direita: 100 };
+const FASES = { producao: 'produção', beta: 'beta', dev: 'em dev', ideia: 'ideia' };
+
+const EDITAR = new URLSearchParams(location.search).get('editar') === '1';
 
 const $ = (id) => document.getElementById(id);
 const reduzMovimento = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -26,6 +44,7 @@ function el(tag, classe, texto) {
 }
 
 const pad2 = (n) => String(n).padStart(2, '0');
+const limitar = (v, min, max) => Math.min(max, Math.max(min, v));
 
 /** Data local AAAA-MM-DD (nunca toISOString, que é UTC). */
 function dataLocal(d) {
@@ -76,6 +95,7 @@ function trocar(bloco, chave, construir) {
 // ---------- relógio ----------
 
 let diaAtual = dataLocal(new Date());
+let minutoAtual = -1;
 let timerRelogio = null;
 
 function tick() {
@@ -91,6 +111,12 @@ function tick() {
       diaAtual = hoje;
       if (ultimo) seguro(() => renderGrade(ultimo.github));
       carregar();
+    }
+    const minuto = Math.floor(agora.getTime() / 60_000);
+    if (minuto !== minutoAtual) {
+      // "commit há 2h" é calculado aqui, então anda junto com o relógio
+      minutoAtual = minuto;
+      if (ultimo) seguro(() => renderSistemas(ultimo));
     }
   } finally {
     agendarTick(); // o relógio nunca para
@@ -146,6 +172,78 @@ function renderGrade(gh) {
 
     area.append(rotulo, grade);
     return [area];
+  });
+}
+
+// ---------- sistemas ----------
+
+/** "há 5 min", "há 2h", "há 3d", "há 2 meses" a partir de uma data ISO. */
+function haQuanto(iso) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return '';
+  const min = Math.max(0, Math.floor((Date.now() - t) / 60_000));
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `há ${h}h`;
+  const d = Math.floor(h / 24);
+  if (d < 60) return `há ${d}d`;
+  const meses = Math.floor(d / 30);
+  return meses < 24 ? `há ${meses} meses` : `há ${Math.floor(d / 365)} anos`;
+}
+
+function hostDe(url) {
+  try { return new URL(String(url)).hostname; } catch { return ''; }
+}
+
+/** Cor da bolinha e texto da linha de detalhe de um sistema. */
+function estadoDoSistema(s) {
+  const v = s.ao_vivo && typeof s.ao_vivo === 'object' ? s.ao_vivo : {};
+  const partes = [];
+  let cor = 'espera';
+  if (s.temUrl && v.estado === 'online') {
+    cor = 'ok';
+    const ms = Number(v.ms);
+    partes.push(Number.isFinite(ms) ? `online · ${Math.round(ms)} ms` : 'online');
+  } else if (s.temUrl && v.estado === 'local') {
+    cor = 'ok';
+    partes.push('local');
+  } else if (s.temUrl && v.estado === 'fora') {
+    cor = 'fora';
+    const host = hostDe(v.falhaEm);
+    partes.push(host ? `fora do ar · ${host}` : 'fora do ar');
+  } else if (s.temUrl) {
+    partes.push('verificando…');
+  } else {
+    // sem endereço: mostra a fase (e a sprint, se o projeto conta sprints)
+    if (s.fase === 'dev' || s.fase === 'beta') cor = 'dev';
+    partes.push(FASES[s.fase] || String(s.fase || ''));
+    if (s.sprint) partes.push(String(s.sprint));
+  }
+  if (v.commitEm) {
+    const ha = haQuanto(v.commitEm);
+    if (ha) partes.push(`commit ${ha}`);
+  }
+  return { cor, detalhe: partes.filter(Boolean).join(' · ') };
+}
+
+function renderSistemas(d) {
+  const lista = (Array.isArray(d.sistemas) ? d.sistemas : []).filter((s) => s && typeof s === 'object');
+  const extras = Math.max(0, Math.round(Number(d.sistemasExtras) || 0));
+  const itens = lista.slice(0, 4).map((s) => ({ nome: String(s.nome ?? ''), descricao: String(s.descricao ?? ''), ...estadoDoSistema(s) }));
+  trocar($('sistemas'), JSON.stringify([itens, extras]), () => {
+    if (!itens.length) return [];
+    const nos = itens.map((i) => {
+      const item = el('div', 'sis');
+      const nome = el('div', 'sis-nome', i.nome);
+      if (i.descricao) nome.append(el('span', 'desc', ` · ${i.descricao}`));
+      const texto = el('div');
+      texto.append(nome, el('div', i.cor === 'fora' ? 'sis-det fora' : 'sis-det', i.detalhe));
+      item.append(el('i', `dot ${i.cor}`), texto);
+      return item;
+    });
+    if (extras) nos.push(el('span', 'sis-mais', `+${extras}`));
+    return nos;
   });
 }
 
@@ -212,6 +310,55 @@ function renderPrazos(lista) {
   });
 }
 
+// ---------- posição dos blocos (aparencia.layout) ----------
+
+const posDe = {};
+for (const n of document.querySelectorAll('.pos[data-bloco]')) posDe[n.dataset.bloco] = n;
+
+const layout = {};
+for (const b of BLOCOS) layout[b] = { ...LAYOUT_PADRAO[b] };
+const ligado = Object.fromEntries(BLOCOS.map((b) => [b, true]));
+// blocos sendo arrastados/salvos no modo edição: o que chega do servidor não os sobrescreve
+const protegidos = new Set();
+
+const numeroEntre = (v, min, max) => typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
+
+function layoutDe(bruto, b) {
+  const e = bruto && typeof bruto === 'object' && bruto[b] && typeof bruto[b] === 'object' ? bruto[b] : {};
+  const p = LAYOUT_PADRAO[b];
+  return {
+    x: numeroEntre(e.x, 0, 100) ? e.x : p.x,
+    y: numeroEntre(e.y, 0, 100) ? e.y : p.y,
+    escala: numeroEntre(e.escala, 0.5, 1.6) ? e.escala : p.escala,
+    alinhar: ALINHAMENTOS.includes(e.alinhar) ? e.alinhar : p.alinhar,
+  };
+}
+
+function aplicarPos(b) {
+  const n = posDe[b];
+  const l = layout[b];
+  if (!n) return;
+  n.style.setProperty('--x', String(l.x));
+  n.style.setProperty('--y', String(l.y));
+  n.style.setProperty('--escala', String(l.escala));
+  n.style.setProperty('--ax', String(ANCORA_X[l.alinhar]));
+  n.dataset.alinhar = l.alinhar;
+  n.classList.toggle('desligado', !ligado[b]);
+  if (EDITAR) {
+    n.dataset.info = `${n.dataset.nome}${ligado[b] ? '' : ' · oculto'} · ${l.alinhar} · ${Math.round(l.escala * 100)}%`;
+  }
+}
+
+function renderLayout(d) {
+  const bruto = d.layout ?? d.aparencia?.layout;
+  const blocos = d.blocos && typeof d.blocos === 'object' ? d.blocos : {};
+  for (const b of BLOCOS) {
+    ligado[b] = blocos[b] !== false;
+    if (!protegidos.has(b)) layout[b] = layoutDe(bruto, b);
+    aplicarPos(b);
+  }
+}
+
 // ---------- fundo (foto + escurecer, com crossfade) ----------
 
 const camadas = [$('fotoA'), $('fotoB')];
@@ -271,7 +418,7 @@ function aplicarVeu() {
 }
 
 /**
- * Cada foto tem nome próprio (a galeria da 8b grava `fundo-<hex>.<ext>` e manda
+ * Cada foto tem nome próprio (a galeria grava `fundo-<hex>.<ext>` e manda
  * `aparencia.fotoAtual`), então a versão da URL é o id/nome da foto: nada é baixado
  * só para descobrir se ela mudou.
  */
@@ -292,7 +439,9 @@ let emVoo = null;
 let deNovo = false;
 
 function render(d) {
+  seguro(() => renderLayout(d));
   seguro(() => renderGrade(d.github));
+  seguro(() => renderSistemas(d));
   seguro(() => renderProjetos(d.projetos));
   seguro(() => renderPrazos(d.prazos));
   seguro(() => renderFundo(d.aparencia));
@@ -339,8 +488,158 @@ function conectar() {
   });
 }
 
+// ---------- modo edição (?editar=1, só na prévia do painel) ----------
+
+const ENCAIXE = 1.5;      // a menos de 1,5% do centro, encaixa na linha do centro
+const PASSO_ESCALA = 0.05;
+const ESPERA_RODA_MS = 400;
+
+function iniciarEdicao() {
+  document.documentElement.classList.add('editando');
+  const guiaV = el('div', 'guia guia-v');
+  const guiaH = el('div', 'guia guia-h');
+  guiaV.hidden = guiaH.hidden = true;
+  document.body.append(guiaV, guiaH);
+
+  let gesto = null;
+  const rodaAntes = {};
+  const timerRoda = {};
+  const arred = (v, casas) => Math.round(v * 10 ** casas) / 10 ** casas;
+  const mesmo = (a, b) => a.x === b.x && a.y === b.y && a.escala === b.escala && a.alinhar === b.alinhar;
+
+  async function salvar(b, antes) {
+    const depois = { ...layout[b] };
+    if (mesmo(antes, depois)) { protegidos.delete(b); return; }
+    try {
+      const r = await fetch('/api/op/definirAparencia', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ layout: { [b]: depois } }),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      // o painel (página pai) pode oferecer "desfazer" com o valor anterior
+      if (window.parent !== window) {
+        window.parent.postMessage({ tipo: 'constancia:layout', bloco: b, antes, depois }, location.origin);
+      }
+    } catch (e) {
+      console.warn('wallpaper: não salvou a posição', e);
+      layout[b] = antes;
+      aplicarPos(b);
+    } finally {
+      protegidos.delete(b);
+      carregar();
+    }
+  }
+
+  function fimDoGesto(n) {
+    n.classList.remove('arrastando');
+    guiaV.hidden = guiaH.hidden = true;
+    gesto = null;
+  }
+
+  for (const b of BLOCOS) {
+    const n = posDe[b];
+    if (!n) continue;
+    const alca = el('i', 'alca');
+    alca.title = 'arraste para mudar o tamanho';
+    n.append(alca);
+
+    n.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || gesto) return;
+      e.preventDefault();
+      try { n.setPointerCapture(e.pointerId); } catch { /* sem captura, o arraste ainda funciona dentro do bloco */ }
+      const ancora = { x: (layout[b].x / 100) * innerWidth, y: (layout[b].y / 100) * innerHeight };
+      gesto = {
+        b, id: e.pointerId, tipo: e.target === alca ? 'escala' : 'mover',
+        x0: e.clientX, y0: e.clientY, inicio: { ...layout[b] }, moveu: false,
+        ancora, d0: Math.max(8, Math.hypot(e.clientX - ancora.x, e.clientY - ancora.y)),
+      };
+      protegidos.add(b);
+      n.classList.add('arrastando');
+    });
+
+    n.addEventListener('pointermove', (e) => {
+      const g = gesto;
+      if (!g || g.b !== b || e.pointerId !== g.id) return;
+      const dx = e.clientX - g.x0;
+      const dy = e.clientY - g.y0;
+      if (!g.moveu && Math.hypot(dx, dy) < 3) return; // clique/duplo clique não move
+      g.moveu = true;
+      if (g.tipo === 'mover') {
+        const xLivre = g.inicio.x + (dx / innerWidth) * 100;
+        const yLivre = g.inicio.y + (dy / innerHeight) * 100;
+        const noCentroX = Math.abs(xLivre - 50) < ENCAIXE;
+        const noCentroY = Math.abs(yLivre - 50) < ENCAIXE;
+        layout[b] = {
+          ...layout[b],
+          x: noCentroX ? 50 : limitar(Math.round(xLivre), 0, 100),
+          y: noCentroY ? 50 : limitar(Math.round(yLivre), 0, 100),
+        };
+        guiaV.hidden = !noCentroX;
+        guiaH.hidden = !noCentroY;
+      } else {
+        const d = Math.hypot(e.clientX - g.ancora.x, e.clientY - g.ancora.y);
+        const escala = Math.round(((g.inicio.escala * d) / g.d0) / PASSO_ESCALA) * PASSO_ESCALA;
+        layout[b] = { ...layout[b], escala: arred(limitar(escala, 0.5, 1.6), 2) };
+      }
+      aplicarPos(b);
+    });
+
+    n.addEventListener('pointerup', (e) => {
+      const g = gesto;
+      if (!g || g.b !== b || e.pointerId !== g.id) return;
+      fimDoGesto(n);
+      if (g.moveu) salvar(b, g.inicio);
+      else protegidos.delete(b);
+    });
+
+    n.addEventListener('pointercancel', (e) => {
+      const g = gesto;
+      if (!g || g.b !== b || e.pointerId !== g.id) return;
+      fimDoGesto(n);
+      layout[b] = g.inicio;
+      aplicarPos(b);
+      protegidos.delete(b);
+    });
+
+    n.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (gesto) return;
+      if (!rodaAntes[b]) rodaAntes[b] = { ...layout[b] };
+      protegidos.add(b);
+      const passo = e.deltaY < 0 ? PASSO_ESCALA : -PASSO_ESCALA;
+      layout[b] = { ...layout[b], escala: arred(limitar(layout[b].escala + passo, 0.5, 1.6), 2) };
+      aplicarPos(b);
+      clearTimeout(timerRoda[b]);
+      timerRoda[b] = setTimeout(() => {
+        const antes = rodaAntes[b];
+        delete rodaAntes[b];
+        salvar(b, antes);
+      }, ESPERA_RODA_MS);
+    }, { passive: false });
+
+    n.addEventListener('dblclick', (e) => {
+      e.preventDefault();
+      if (gesto || rodaAntes[b]) return;
+      // troca o lado da âncora sem tirar o bloco do lugar: só o alinhamento muda
+      const antes = { ...layout[b] };
+      const prox = ALINHAMENTOS[(ALINHAMENTOS.indexOf(antes.alinhar) + 1) % ALINHAMENTOS.length];
+      const r = n.getBoundingClientRect();
+      const esquerda = (r.left / innerWidth) * 100;
+      const largura = (r.width / innerWidth) * 100;
+      const x = arred(limitar(esquerda + (largura * ANCORA_X[prox]) / 100, 0, 100), 1);
+      protegidos.add(b);
+      layout[b] = { ...antes, x, alinhar: prox };
+      aplicarPos(b);
+      salvar(b, antes);
+    });
+  }
+}
+
 // ---------- início ----------
 
+for (const b of BLOCOS) aplicarPos(b); // posições padrão até chegar o layout salvo
+if (EDITAR) iniciarEdicao();
 // a primeira carga vem do `open` do SSE (e de novo a cada reconexão)
 tick();
 conectar();
