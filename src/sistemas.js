@@ -35,6 +35,9 @@ export function createSistemas({
   let timerUrl = null;
   let timerRepo = null;
   let emVoo = null;
+  let atualRodada = null; // { urls, repos } da rodada em andamento
+  let pendente = { urls: false, repos: false, forcar: false };
+  let seguinte = null;
   let cacheFalhando = false;
 
   const iso = () => new Date(agora()).toISOString();
@@ -53,7 +56,7 @@ export function createSistemas({
     if (!cacheFile) return;
     try {
       const tmp = `${cacheFile}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(estados)));
+      fs.writeFileSync(tmp, JSON.stringify(get())); // só projetos da lista atual
       renomearComRetentativa(tmp, cacheFile);
       cacheFalhando = false;
     } catch (e) {
@@ -62,24 +65,30 @@ export function createSistemas({
     }
   }
 
-  // Um GET com prazo próprio: vale mesmo se o fetch ignorar o AbortSignal.
-  async function pingar(url) {
-    const inicio = agora();
+  // Prazo próprio para qualquer operação assíncrona: vale mesmo se o fetch ignorar o AbortSignal.
+  async function comPrazo(op) {
     let timer;
     const prazo = new Promise((_, rej) => {
       timer = setTimeout(() => rej(new Error('tempo esgotado')), timeoutMs);
       timer.unref?.();
     });
     try {
-      const r = await Promise.race([fetchFn(url, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) }), prazo]);
+      return await Promise.race([op(), prazo]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function pingar(url) {
+    const inicio = agora();
+    try {
+      const r = await comPrazo(() => fetchFn(url, { method: 'GET', signal: AbortSignal.timeout(timeoutMs) }));
       try { await r.body?.cancel?.(); } catch { /* ignora */ }
       // 4xx = o servidor respondeu (ex.: API sem rota raiz); 5xx = com problema.
       if (!(r.status < 500)) return { url, ok: false };
       return { url, ok: true, ms: Math.max(0, agora() - inicio) };
     } catch {
       return { url, ok: false };
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -107,33 +116,43 @@ export function createSistemas({
     if (n >= 2) estados.set(id, { ...atual, estado: 'fora', falhaEm: falhou.url, verificadoEm: iso() });
   }
 
-  async function checarRepo(item) {
+  async function checarRepo(item, forcar) {
     const id = item.projetoId;
     if (typeof item.repo !== 'string' || !REPO_VALIDO.test(item.repo)) return;
     if (agora() < (adiarRepoAte.get(id) ?? 0)) return;
+    const atual = estados.get(id) ?? { estado: 'verificando' };
+    // Reinícios não gastam a cota do GitHub: commit verificado há pouco é reaproveitado.
+    const idade = agora() - Date.parse(atual.commitVerificadoEm ?? '');
+    if (!forcar && Number.isFinite(idade) && idade >= 0 && idade < intervaloRepoMs) return;
     try {
-      const r = await fetchFn(`https://api.github.com/repos/${item.repo}/commits?per_page=1`, {
-        headers: { 'User-Agent': 'constancia', Accept: 'application/vnd.github+json' },
-        signal: AbortSignal.timeout(timeoutMs),
+      const res = await comPrazo(async () => {
+        const r = await fetchFn(`https://api.github.com/repos/${item.repo}/commits?per_page=1`, {
+          headers: { 'User-Agent': 'constancia', Accept: 'application/vnd.github+json' },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (r.status === 403 || r.status === 429) return { limite: r.status };
+        if (!r.ok) {
+          try { await r.body?.cancel?.(); } catch { /* ignora */ }
+          return {};
+        }
+        return { json: await r.json() };
       });
-      if (r.status === 403 || r.status === 429) {
+      if (res.limite) {
         adiarRepoAte.set(id, agora() + intervaloRepoMs); // limite: mantém o cache e só volta no próximo ciclo
-        log(`sistemas: limite do GitHub (${r.status}) em ${item.repo}; mantendo cache`);
+        log(`sistemas: limite do GitHub (${res.limite}) em ${item.repo}; mantendo cache`);
         return;
       }
-      if (!r.ok) return;
-      const data = (await r.json())?.[0]?.commit?.committer?.date;
+      const data = res.json?.[0]?.commit?.committer?.date;
       if (typeof data !== 'string' || Number.isNaN(Date.parse(data))) return;
-      const atual = estados.get(id) ?? { estado: 'verificando' };
-      estados.set(id, { ...atual, commitEm: data });
-    } catch { /* offline ou resposta inesperada: mantém o commit anterior */ }
+      estados.set(id, { ...(estados.get(id) ?? atual), commitEm: data, commitVerificadoEm: iso() });
+    } catch { /* offline, travado ou resposta inesperada: mantém o commit anterior */ }
   }
 
-  async function rodada(urls, repos) {
+  async function rodada(urls, repos, forcar) {
     await Promise.all(lista.map(async (item) => {
       try {
         if (urls) await checarUrls(item);
-        if (repos) await checarRepo(item);
+        if (repos) await checarRepo(item, forcar);
       } catch (e) { log(`sistemas: falha ao checar ${item.projetoId} (${e.message})`); }
     }));
     gravarCache();
@@ -145,9 +164,25 @@ export function createSistemas({
     }
   }
 
-  function executar(urls, repos) {
-    emVoo ??= rodada(urls, repos).catch((e) => log(`sistemas: ${e.message}`)).finally(() => { emVoo = null; });
-    return emVoo;
+  // Uma rodada por vez. Pedido que chega no meio de outra rodada (ou de tipo diferente) não se perde:
+  // vira uma rodada seguinte, juntando os pedidos acumulados.
+  function executar(urls, repos, forcar = false) {
+    if (!emVoo) {
+      atualRodada = { urls, repos };
+      emVoo = rodada(urls, repos, forcar)
+        .catch((e) => log(`sistemas: ${e.message}`))
+        .finally(() => { emVoo = null; atualRodada = null; });
+      return emVoo;
+    }
+    if (!forcar && (!urls || atualRodada.urls) && (!repos || atualRodada.repos)) return emVoo;
+    pendente = { urls: pendente.urls || urls, repos: pendente.repos || repos, forcar: pendente.forcar || forcar };
+    seguinte ??= emVoo.then(() => {
+      const p = pendente;
+      pendente = { urls: false, repos: false, forcar: false };
+      seguinte = null;
+      return executar(p.urls, p.repos, p.forcar);
+    });
+    return seguinte;
   }
 
   function get() {
@@ -158,12 +193,21 @@ export function createSistemas({
 
   return {
     definir(nova) {
+      const antes = new Map(lista.map((i) => [i.projetoId, JSON.stringify(i.urls ?? [])]));
       lista = (Array.isArray(nova) ? nova : []).filter((i) => i && typeof i.projetoId === 'string' && i.projetoId !== '');
       const ids = new Set(lista.map((i) => i.projetoId));
+      for (const i of lista) {
+        if (antes.has(i.projetoId) && antes.get(i.projetoId) !== JSON.stringify(i.urls ?? [])) {
+          // Endereços mudaram: o resultado antigo não vale mais (o commit continua valendo).
+          falhas.delete(i.projetoId);
+          const { commitEm, commitVerificadoEm } = estados.get(i.projetoId) ?? {};
+          estados.set(i.projetoId, { estado: 'verificando', ...(commitEm ? { commitEm, commitVerificadoEm } : {}) });
+        }
+      }
       for (const m of [estados, falhas, adiarRepoAte]) for (const id of [...m.keys()]) if (!ids.has(id)) m.delete(id);
     },
     get,
-    atualizar: () => executar(true, true),
+    atualizar: ({ forcar = false } = {}) => executar(true, true, forcar),
     onAtualizado(cb) { ouvintes.push(cb); },
     iniciar() {
       carregarCache();

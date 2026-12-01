@@ -41,13 +41,85 @@ test('todas as urls ok: online com o maior tempo de resposta', async () => {
   assert.ok(r.verificadoEm);
 });
 
-test('ms é o maior entre as urls', async () => {
-  const relogio = { t: 0 };
-  const fetchFn = async (url) => { relogio.t += url.includes('lenta') ? 300 : 20; return ok(); };
-  const { s } = criar(fetchFn, { agora: () => relogio.t });
-  s.definir([{ projetoId: 'p1', urls: ['https://rapida.exemplo/', 'https://lenta.exemplo/'] }]);
+test('ms é o maior entre as urls (a mais lenta vem primeiro)', async () => {
+  const fetchFn = async (url) => { await new Promise((r) => setTimeout(r, url.includes('lenta') ? 60 : 2)); return ok(); };
+  const { s } = criar(fetchFn, { agora: () => Date.now(), timeoutMs: 1000 });
+  s.definir([{ projetoId: 'p1', urls: ['https://lenta.exemplo/', 'https://rapida.exemplo/'] }]);
   await s.atualizar();
-  assert.ok(s.get().p1.ms >= 300);
+  assert.ok(s.get().p1.ms >= 50, 'ms=' + s.get().p1.ms);
+});
+
+test('4xx conta como online (servidor respondeu)', async () => {
+  const { s } = criar(async () => ok(404));
+  s.definir([{ projetoId: 'p1', urls: ['https://api.exemplo/'] }]);
+  await s.atualizar();
+  assert.equal(s.get().p1.estado, 'online');
+});
+
+test('GitHub travado (fetch ou json) não trava as rodadas seguintes', async () => {
+  let modo = 'fetch';
+  const fetchFn = async () => {
+    if (modo === 'fetch') return new Promise(() => {});
+    if (modo === 'json') return { ok: true, status: 200, json: () => new Promise(() => {}) };
+    return commit('2026-11-30T10:00:00Z');
+  };
+  const { s } = criar(fetchFn, { timeoutMs: 20 });
+  s.definir([{ projetoId: 'p1', repo: 'dono/nome' }]);
+  await s.atualizar();
+  assert.equal(s.get().p1.commitEm, undefined);
+  modo = 'json';
+  await s.atualizar();
+  modo = 'ok';
+  await s.atualizar();
+  assert.equal(s.get().p1.commitEm, '2026-11-30T10:00:00Z');
+});
+
+test('commit recente no cache não é buscado de novo; forcar ignora; expira no intervalo', async () => {
+  let chamadas = 0;
+  const { s, relogio } = criar(async () => { chamadas++; return commit('2026-11-30T10:00:00Z'); }, { intervaloRepoMs: 1000 });
+  s.definir([{ projetoId: 'p1', repo: 'dono/nome' }]);
+  await s.atualizar();
+  await s.atualizar();
+  assert.equal(chamadas, 1);
+  await s.atualizar({ forcar: true });
+  assert.equal(chamadas, 2);
+  relogio.avanca(1001);
+  await s.atualizar();
+  assert.equal(chamadas, 3);
+});
+
+test('pedido durante uma rodada em andamento vira rodada seguinte', async () => {
+  let libera;
+  const portao = new Promise((r) => { libera = r; });
+  let chamadas = 0;
+  const { s } = criar(async () => { chamadas++; if (chamadas === 1) await portao; return ok(); });
+  s.definir([{ projetoId: 'p1', urls: ['https://a.exemplo/'] }]);
+  const a = s.atualizar();
+  const b = s.atualizar({ forcar: true });
+  libera();
+  await Promise.all([a, b]);
+  assert.equal(chamadas, 2);
+});
+
+test('mudar as urls em definir() volta para verificando', async () => {
+  const { s } = criar(async () => ok());
+  s.definir([{ projetoId: 'p1', urls: ['https://a.exemplo/'] }]);
+  await s.atualizar();
+  assert.equal(s.get().p1.estado, 'online');
+  s.definir([{ projetoId: 'p1', urls: ['https://b.exemplo/'] }]);
+  assert.equal(s.get().p1.estado, 'verificando');
+  s.definir([{ projetoId: 'p1' }]);
+  assert.equal(s.get().p1.estado, 'verificando');
+});
+
+test('cache salvo só contém projetos da lista', async () => {
+  const cacheFile = tmpCache();
+  const s = createSistemas({ cacheFile, fetchFn: async () => ok(), log: () => {} });
+  s.definir([{ projetoId: 'a', urls: ['https://a.exemplo/'] }, { projetoId: 'b', urls: ['https://b.exemplo/'] }]);
+  await s.atualizar();
+  s.definir([{ projetoId: 'b', urls: ['https://b.exemplo/'] }]);
+  await s.atualizar();
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cacheFile, 'utf8'))), ['b']);
 });
 
 test('url local alcançável: estado local', async () => {
@@ -172,11 +244,16 @@ test('onAtualizado dispara; ouvinte que lança não quebra', async () => {
 });
 
 test('iniciar/parar: com erro de rede nada propaga e os timers são limpos', async () => {
-  const { s } = criar(async () => { throw new Error('getaddrinfo ENOTFOUND'); }, { intervaloUrlMs: 10, intervaloRepoMs: 10 });
+  let chamadas = 0;
+  const { s } = criar(async () => { chamadas++; throw new Error('getaddrinfo ENOTFOUND'); }, { intervaloUrlMs: 10, intervaloRepoMs: 10 });
   s.definir([{ projetoId: 'p1', urls: ['https://x.exemplo/'], repo: 'a/b' }]);
   s.iniciar();
   s.iniciar();
   await new Promise((r) => setTimeout(r, 60));
   s.parar();
   assert.ok(['verificando', 'fora'].includes(s.get().p1.estado));
+  await new Promise((r) => setTimeout(r, 30)); // deixa uma rodada em voo terminar
+  const depois = chamadas;
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(chamadas, depois, 'nenhum timer rodou depois de parar()');
 });
