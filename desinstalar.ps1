@@ -22,6 +22,18 @@ $atalhos = @(
 
 function Say([string]$t) { if ($Simular) { Write-Host "[Simulacao] $t" } else { Write-Host $t } }
 
+function Set-PathUsuario([string]$valor) {
+  # Mantem o tipo do valor (REG_SZ ou REG_EXPAND_SZ) e avisa o Windows da mudanca.
+  $tipo = 'ExpandString'
+  try { if ((Get-Item 'HKCU:\Environment').GetValueKind('Path') -eq 'String') { $tipo = 'String' } } catch { }
+  Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $valor -Type $tipo
+  try {
+    Add-Type -Namespace Constancia -Name Nativo -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Auto)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);' -ErrorAction Stop
+    $r = [UIntPtr]::Zero
+    [void][Constancia.Nativo]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 3000, [ref]$r)
+  } catch { }
+}
+
 function Perguntar([string]$pergunta) {
   try { return ((Read-Host "$pergunta (s/n)") -match '^\s*[sSyY]') } catch { return $false }
 }
@@ -57,7 +69,7 @@ if ($pathUsuario) {
 }
 if ($tinha) {
   Say "Tiraria $pastaBin do PATH do usuario"
-  if (-not $Simular) { Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value ($partes -join ';') -Type ExpandString; Write-Host 'PATH do usuario atualizado.' }
+  if (-not $Simular) { Set-PathUsuario ($partes -join ';'); Write-Host 'PATH do usuario atualizado.' }
 } else { Write-Host 'A pasta do comando nao estava no PATH (ok).' }
 if (Test-Path -LiteralPath $pastaApp) {
   Say "Apagaria a pasta do comando: $pastaApp"

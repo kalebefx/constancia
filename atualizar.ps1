@@ -86,15 +86,21 @@ if ($ehGit) {
       $origem = Get-ChildItem -LiteralPath $extraido -Directory | Select-Object -First 1
       if (-not $origem -or -not (Test-Path -LiteralPath (Join-Path $origem.FullName 'src\server.js'))) { throw 'O zip baixado nao parece o Constancia.' }
       Stop-Servidor
-      # Remove o que foi apagado na nova versao, so dentro das pastas de codigo (nunca dados nem config).
-      foreach ($sub in @('src', 'public', 'scripts')) {
-        $velha = Join-Path $raiz $sub
-        $nova = Join-Path $origem.FullName $sub
-        if ((Test-Path -LiteralPath $velha) -and (Test-Path -LiteralPath $nova)) { Remove-Item -LiteralPath $velha -Recurse -Force }
-      }
+      # 1) Copia tudo por cima. Se falhar, o erro para o script aqui e nada foi apagado.
       foreach ($item in (Get-ChildItem -LiteralPath $origem.FullName -Force)) {
         if ($item.Name -in @('config.json', '.git', 'node_modules')) { continue }
         Copy-Item -LiteralPath $item.FullName -Destination $raiz -Recurse -Force
+      }
+      # 2) So depois da copia: apaga arquivos que existem aqui em src/public/scripts mas nao na versao nova.
+      foreach ($sub in @('src', 'public', 'scripts')) {
+        $velha = Join-Path $raiz $sub
+        $nova = Join-Path $origem.FullName $sub
+        if (-not ((Test-Path -LiteralPath $velha) -and (Test-Path -LiteralPath $nova))) { continue }
+        $baseVelha = (Get-Item -LiteralPath $velha).FullName.TrimEnd('\')
+        foreach ($arq in (Get-ChildItem -LiteralPath $velha -Recurse -File -Force)) {
+          $rel = $arq.FullName.Substring($baseVelha.Length).TrimStart('\')
+          if (-not (Test-Path -LiteralPath (Join-Path $nova $rel))) { Remove-Item -LiteralPath $arq.FullName -Force; Write-Host "  Removido (nao existe mais na nova versao): $sub\$rel" }
+        }
       }
     } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
     Start-Process -FilePath (Join-Path $env:WINDIR 'System32\wscript.exe') -ArgumentList "`"$vbs`""

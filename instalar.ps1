@@ -50,6 +50,18 @@ function Perguntar([string]$pergunta) {
   } catch { return $false }
 }
 
+function Set-PathUsuario([string]$valor) {
+  # Mantem o tipo do valor (REG_SZ ou REG_EXPAND_SZ) e avisa o Windows da mudanca.
+  $tipo = 'ExpandString'
+  try { if ((Get-Item 'HKCU:\Environment').GetValueKind('Path') -eq 'String') { $tipo = 'String' } } catch { }
+  Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $valor -Type $tipo
+  try {
+    Add-Type -Namespace Constancia -Name Nativo -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Auto)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out System.UIntPtr lpdwResult);' -ErrorAction Stop
+    $r = [UIntPtr]::Zero
+    [void][Constancia.Nativo]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 3000, [ref]$r)
+  } catch { }
+}
+
 function Get-Edge {
   $cands = @(
     (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'),
@@ -142,6 +154,9 @@ Write-Host '[4/6] Comando "constancia" no terminal'
 # Gerado a partir do modelo scripts\constancia.cmd (so troca o caminho relativo pelo absoluto).
 $modelo = [System.IO.File]::ReadAllText((Join-Path $raiz 'scripts\constancia.cmd'))
 $conteudoCmd = $modelo.Replace('%~dp0constancia.js', "$raiz\scripts\constancia.js")
+if ($conteudoCmd -eq $modelo) { throw 'O modelo scripts\constancia.cmd mudou: nao achei %~dp0constancia.js para trocar.' }
+# O cmd.exe precisa de CRLF.
+$conteudoCmd = ($conteudoCmd -replace "`r?`n", "`r`n")
 Say "Criaria o comando: $cmdDestino (chama node `"$raiz\scripts\constancia.js`")"
 if (-not $Simular) {
   New-Item -ItemType Directory -Force -Path $pastaBin | Out-Null
@@ -160,8 +175,8 @@ if ($SemPath) {
   elseif ($Simular) { Say "Perguntaria (s/n) se pode acrescentar ao PATH do usuario: $pastaBin" }
   elseif (Perguntar "  Posso acrescentar $pastaBin ao PATH do seu usuario? Assim 'constancia' funciona em qualquer terminal novo.") {
     if ($pathUsuario) { $novo = $pathUsuario.TrimEnd(';') + ';' + $pastaBin } else { $novo = $pastaBin }
-    Set-ItemProperty -Path 'HKCU:\Environment' -Name 'Path' -Value $novo -Type ExpandString
-    Write-Host '  PATH atualizado. Abra um terminal novo para usar "constancia".'
+    Set-PathUsuario $novo
+    Write-Host '  PATH atualizado. Abra um terminal novo para usar "constancia" (se nao funcionar, saia e entre de novo no Windows).'
   } else { Write-Host '  PATH nao alterado.' }
 }
 
