@@ -149,15 +149,37 @@ function pastaProibida(bruto, abs) {
   if (/^[\\/]{2}/.test(bruto)) return 'caminhos de rede (\\\\servidor) não são aceitos; use uma pasta deste computador';
   if (bruto.split(/[\\/]+/).includes('..')) return 'o caminho não pode ter ".."';
   if (path.parse(abs).root === abs) return 'não use a raiz do disco; crie uma pasta (ex.: Documentos\\Constância)';
+  // Confere o caminho como digitado e o caminho real (nomes 8.3 como PROGRA~1 e junções/links não escapam).
+  const reais = [abs, realDoMaisProximo(abs)];
   const dentroDe = (base) => {
     if (!base) return false;
-    const rel = path.relative(path.resolve(base), abs);
-    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    const bases = [path.resolve(base), realDoMaisProximo(path.resolve(base))];
+    return reais.some((r) => bases.some((b) => {
+      const rel = path.relative(b, r);
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    }));
   };
-  const sistema = [process.env.SystemRoot, process.env.windir, process.env.ProgramFiles, process.env['ProgramFiles(x86)']];
+  const e = process.env;
+  const sistema = [e.SystemRoot, e.windir, e.ProgramFiles, e['ProgramFiles(x86)'], e.ProgramW6432, e.ProgramData];
   if (sistema.some(dentroDe)) return 'pasta do sistema (Windows ou Arquivos de Programas) não serve para guardar dados';
   if (dentroDe(RAIZ)) return 'não use a pasta do código do Constância; escolha outra';
   return null;
+}
+
+// realpath do ancestral mais próximo que já existe + o resto do caminho (a pasta pode ainda não existir).
+function realDoMaisProximo(abs) {
+  let atual = abs;
+  const resto = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync.native(atual), ...resto.reverse());
+    } catch {
+      const pai = path.dirname(atual);
+      if (pai === atual) return abs;
+      resto.push(path.basename(atual));
+      atual = pai;
+    }
+  }
 }
 
 // Confere o corpo do assistente / da reconfiguração; devolve os valores já limpos.
@@ -493,8 +515,9 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
           mudouPasta = true;
         } else {
           gravarConfigDe(v);
-          if (novo.githubUser !== anterior.githubUser) ligar(novo); // o usuário do GitHub só vale na criação do cliente
-          else cfg = novo;
+          if (novo.githubUser !== anterior.githubUser) { // o usuário do GitHub só vale na criação do cliente
+            try { ligar(novo); } catch (e) { gravarConfigDe(anterior); throw e; }
+          } else cfg = novo;
         }
         if (v.blocos && !store.erro()) store.aplicar('definirAparencia', { blocos: v.blocos });
         log(`configuração atualizada (dados em ${cfg.dataDir})`);

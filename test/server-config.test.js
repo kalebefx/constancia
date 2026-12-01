@@ -145,3 +145,46 @@ test('sem configPath o servidor não aceita reconfiguração (409)', async () =>
     } finally { await s.fechar(); }
   } finally { limpar(d); }
 });
+
+test('pasta proibida por junção ou nome curto não escapa da validação', async (t) => {
+  const raiz = tmp('painel-junc-');
+  const falso = { SystemRoot: path.join(raiz, 'Win'), windir: path.join(raiz, 'Win'), ProgramFiles: path.join(raiz, 'PF'), 'ProgramFiles(x86)': path.join(raiz, 'PF86'), ProgramW6432: path.join(raiz, 'PF64'), ProgramData: path.join(raiz, 'PD') };
+  const antigo = Object.fromEntries(Object.keys(falso).map((k) => [k, process.env[k]]));
+  for (const d of Object.values(falso)) fs.mkdirSync(d, { recursive: true });
+  Object.assign(process.env, falso);
+  const s = await criarServidor({ configPath: path.join(raiz, 'config.json'), port: 0, fetchFn: fetchFalso });
+  const base = s.url.replace(/\/$/, '');
+  try {
+    const link = path.join(raiz, 'atalho');
+    try { fs.symlinkSync(falso.ProgramFiles, link, 'junction'); } catch { t.skip('sem permissão para criar junção/link'); return; }
+    for (const dataDir of [link, path.join(link, 'Constancia'), path.join(link, 'a', 'b')]) {
+      assert.equal((await postar(base, '/api/configuracao', { dataDir })).status, 400, dataDir);
+    }
+    assert.equal(fs.readdirSync(falso.ProgramFiles).length, 0);
+    for (const k of ['ProgramW6432', 'ProgramData']) {
+      assert.equal((await postar(base, '/api/configuracao', { dataDir: path.join(falso[k], 'x') })).status, 400, k);
+    }
+  } finally {
+    await s.fechar();
+    for (const [k, v] of Object.entries(antigo)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    limpar(raiz);
+  }
+});
+
+test('reconfigurar na mesma pasta: se religar falha, o config.json anterior volta', async () => {
+  const raiz = tmp('painel-restaura-');
+  const configPath = path.join(raiz, 'config.json');
+  const s = await criarServidor({ configPath, port: 0, fetchFn: fetchFalso });
+  const base = s.url.replace(/\/$/, '');
+  try {
+    const dataDir = path.join(raiz, 'dados');
+    assert.equal((await postar(base, '/api/configuracao', { nome: 'Ana', dataDir })).status, 200);
+    const antes = fs.readFileSync(configPath, 'utf8');
+    // dados.json vira uma pasta: o store não consegue iniciar
+    fs.rmSync(path.join(dataDir, 'dados.json'));
+    fs.mkdirSync(path.join(dataDir, 'dados.json'));
+    const r = await postar(base, '/api/configuracao', { githubUser: 'octocat' });
+    assert.equal(r.status, 500);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), antes);
+  } finally { await s.fechar(); limpar(raiz); }
+});
