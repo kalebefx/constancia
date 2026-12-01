@@ -4,11 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { loadConfig } from './config.js';
+import { loadConfig, configExiste, gravarConfig, pastaDocumentos, CAMINHO_CONFIG } from './config.js';
 import { localDate, addDays, localIsoTimestamp } from './dates.js';
 import { OpError, tarefasDoDia, visaoWallpaper, resumoInicio, normalizarAparencia, nomeDeFotoValido, MAX_FOTOS } from './ops.js';
 import { createStore } from './store.js';
 import { createGithub } from './github.js';
+import { createSistemas } from './sistemas.js';
+import { interpretarCaptura } from './captura.js';
+import { resumoSemana, relatorioMarkdown } from './semana.js';
+import { dadosIniciais } from '../scripts/seed.js';
 import { caminhosDe, migrarLayout, garantirEstrutura } from './caminhos.js';
 import { listarDocs, lerDoc, salvarDoc, DocError } from './docs.js';
 import { renomearComRetentativa } from './arquivos.js';
@@ -114,53 +118,174 @@ export function registrarNoLog(dataDir, msg) {
   } catch { /* log nunca derruba */ }
 }
 
-export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '', port, fetchFn } = {}) {
-  const caminhos = caminhosDe(dataDir, docsDir);
-  const log = (msg) => registrarNoLog(dataDir, msg);
+const BLOCOS_CHAVES = Object.keys(normalizarAparencia({}).blocos);
+const RE_GITHUB = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const MSG_PENDENTE = { erro: 'configuração pendente', configurar: true };
 
-  const store = createStore(dataDir, { log, backupsDir: caminhos.backups });
-  // Layout v1 -> v2 e pastas que faltam: só com dados.json carregado (pasta errada ou arquivo quebrado não são tocados).
-  if (!store.erro()) {
-    try {
-      const avisos = [];
-      const movidos = migrarLayout(dataDir, (m) => avisos.push(m));
-      for (const m of avisos) log(m); // depois da migração: o log antigo já está no lugar novo
-      if (movidos.length) log(`layout migrado: ${movidos.length} item(ns) movido(s) para a estrutura nova`);
-      garantirEstrutura(dataDir, docsDir);
-    } catch (e) { log(`aviso: migração/estrutura não concluída (${e.message})`); }
+// O que o verificador de sistemas precisa saber de cada projeto que tem `sistema`.
+function listaDeSistemas(dados) {
+  return (dados.projetos || [])
+    .filter((p) => p && p.sistema && (p.status ?? 'ativo') !== 'arquivado')
+    .map((p) => ({
+      projetoId: p.id,
+      urls: Array.isArray(p.sistema.urls) ? p.sistema.urls : [],
+      ...(p.sistema.repo ? { repo: p.sistema.repo } : {}),
+    }));
+}
+
+function padraoDaConfiguracao() {
+  return {
+    nome: '',
+    githubUser: '',
+    dataDir: path.join(pastaDocumentos(), 'Constância'),
+    exemplo: false,
+    blocos: Object.fromEntries(BLOCOS_CHAVES.map((k) => [k, true])),
+  };
+}
+
+// Confere o corpo do assistente de boas-vindas; devolve os valores já limpos.
+function validarConfiguracao(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) throw new HttpErro(400, 'Corpo inválido.');
+  const nome = a.nome === undefined ? '' : a.nome;
+  if (typeof nome !== 'string') throw new HttpErro(400, 'nome deve ser texto.');
+  const githubUser = a.githubUser === undefined || a.githubUser === null ? '' : a.githubUser;
+  if (typeof githubUser !== 'string') throw new HttpErro(400, 'githubUser deve ser texto.');
+  const usuario = githubUser.trim();
+  if (usuario && !RE_GITHUB.test(usuario)) throw new HttpErro(400, 'Usuário do GitHub inválido (só letras, números e hífen).');
+  const bruto = typeof a.dataDir === 'string' ? a.dataDir.trim() : '';
+  if (!bruto || bruto.includes('\0') || !path.isAbsolute(bruto)) {
+    throw new HttpErro(400, 'Escolha uma pasta de dados com caminho completo (ex.: C:\\Users\\voce\\Documents\\Constância).');
   }
-  // Limpeza no início, sem derrubar nada: fotos órfãs (sobra de um DELETE que falhou ou de uma queda)
-  // e *.tmp velhos de gravações interrompidas.
-  // Só roda se dados.json carregou bem (sem erro/ausente): senão a galeria parece vazia e apagaria tudo.
-  try {
-    if (store.erro()) throw new Error(`dados não carregados (${store.erro()})`);
-    const pasta = caminhos.fotos;
-    const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
-    const apagar = (dir, n, oque) => {
-      try { fs.rmSync(path.join(dir, n), { force: true }); } catch (e) { log(`aviso: ${oque} ${n} não apagado (${e.code || e.message})`); }
-    };
-    for (const n of fs.existsSync(pasta) ? fs.readdirSync(pasta) : []) {
-      if (/^fundo-.+\.(jpg|png|webp)$/.test(n) && !na.has(n)) apagar(pasta, n, 'arquivo órfão');
-      else if (n.endsWith('.tmp')) apagar(pasta, n, 'temporário');
+  const exemplo = a.exemplo === undefined ? false : a.exemplo;
+  if (typeof exemplo !== 'boolean') throw new HttpErro(400, 'exemplo deve ser verdadeiro ou falso.');
+  let blocos;
+  if (a.blocos !== undefined) {
+    if (!a.blocos || typeof a.blocos !== 'object' || Array.isArray(a.blocos)) throw new HttpErro(400, 'blocos deve ser um objeto.');
+    blocos = {};
+    for (const [k, v] of Object.entries(a.blocos)) {
+      if (!BLOCOS_CHAVES.includes(k)) throw new HttpErro(400, `Bloco desconhecido: ${k}.`);
+      if (typeof v !== 'boolean') throw new HttpErro(400, `blocos.${k} deve ser verdadeiro ou falso.`);
+      blocos[k] = v;
     }
-    for (const e of fs.readdirSync(dataDir, { withFileTypes: true })) {
-      if (e.isFile() && e.name.endsWith('.tmp')) apagar(dataDir, e.name, 'temporário');
-    }
-  } catch (e) { log(`aviso: limpeza inicial não feita (${e.message})`); }
-  const github = createGithub({
-    user: githubUser,
-    cacheFile: caminhos.cacheGithub,
-    fetchFn,
-    log,
-  });
+  }
+  return { nome: nome.trim().slice(0, 40), githubUser: usuario, dataDir: path.resolve(bruto), exemplo, blocos };
+}
+
+// Nomes dos arquivos que a migração deixou em fotos/ (ex.: 'wallpaper/a.png -> fotos/a-2.png').
+function fotosMigradas(movidos) {
+  return movidos.map((m) => m.slice(m.lastIndexOf(' -> ') + 4)).filter((d) => d.startsWith('fotos/')).map((d) => d.slice(6));
+}
+
+function dadosVazios(blocos) {
+  return {
+    versao: 1,
+    projetos: [],
+    tarefas: [],
+    recorrentes: [],
+    recorrentesFeitas: {},
+    aparencia: { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', ...(blocos ? { blocos } : {}) },
+  };
+}
+
+function gravarDadosNovos(arquivo, dados) {
+  const tmp = `${arquivo}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(dados, null, 2) + '\n');
+  renomearComRetentativa(tmp, arquivo);
+}
+
+export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '', port, fetchFn, configPath } = {}) {
+  // Valores em uso: o assistente de boas-vindas troca tudo isto sem reiniciar o processo.
+  let cfg = { dataDir, docsDir, githubUser, nome };
+  // Modo configuração: só quando o chamador informa onde fica o config.json e ele não existe.
+  let configurado = !(configPath && !configExiste(configPath));
+  let configurando = false;
+  let fechou = false;
+  let caminhos = null;
+  let store = null;
+  let github = null;
+  let sistemas = null;
+  const log = (msg) => registrarNoLog(cfg.dataDir, msg);
+
   const clientes = new Set();
   const avisar = () => {
     for (const res of clientes) {
       try { res.write('event: mudou\ndata: {}\n\n'); } catch { clientes.delete(res); }
     }
   };
-  store.onChange(avisar);
-  github.onAtualizado(avisar);
+
+  // Tudo o que depende da pasta de dados. Roda na subida normal ou ao concluir o assistente.
+  function iniciarModoNormal(jaMigradosEmFotos = []) {
+    const { dataDir, docsDir, githubUser } = cfg;
+    caminhos = caminhosDe(dataDir, docsDir);
+    store = createStore(dataDir, { log, backupsDir: caminhos.backups });
+    // Layout v1 -> v2 e pastas que faltam: só com dados.json carregado (pasta errada ou arquivo quebrado não são tocados).
+    const migradosEmFotos = new Set(jaMigradosEmFotos); // não entram na limpeza de órfãs desta subida (ex.: cópia de conflito fundo-xxxx-2.jpg)
+    if (!store.erro()) {
+      try {
+        const avisos = [];
+        const movidos = migrarLayout(dataDir, (m) => avisos.push(m));
+        for (const m of avisos) log(m); // depois da migração: o log antigo já está no lugar novo
+        if (movidos.length) log(`layout migrado: ${movidos.length} item(ns) movido(s) para a estrutura nova`);
+        for (const n of fotosMigradas(movidos)) migradosEmFotos.add(n);
+        garantirEstrutura(dataDir, docsDir);
+      } catch (e) { log(`aviso: migração/estrutura não concluída (${e.message})`); }
+    }
+    // Limpeza no início, sem derrubar nada: fotos órfãs (sobra de um DELETE que falhou ou de uma queda)
+    // e *.tmp velhos de gravações interrompidas.
+    // Só roda se dados.json carregou bem (sem erro/ausente): senão a galeria parece vazia e apagaria tudo.
+    try {
+      if (store.erro()) throw new Error(`dados não carregados (${store.erro()})`);
+      const pasta = caminhos.fotos;
+      const na = new Set(normalizarAparencia(store.get().aparencia).fotos);
+      const apagar = (dir, n, oque) => {
+        try { fs.rmSync(path.join(dir, n), { force: true }); } catch (e) { log(`aviso: ${oque} ${n} não apagado (${e.code || e.message})`); }
+      };
+      for (const n of fs.existsSync(pasta) ? fs.readdirSync(pasta) : []) {
+        if (/^fundo-.+\.(jpg|png|webp)$/.test(n) && !na.has(n) && !migradosEmFotos.has(n)) apagar(pasta, n, 'arquivo órfão');
+        else if (n.endsWith('.tmp')) apagar(pasta, n, 'temporário');
+      }
+      for (const e of fs.readdirSync(dataDir, { withFileTypes: true })) {
+        if (e.isFile() && e.name.endsWith('.tmp')) apagar(dataDir, e.name, 'temporário');
+      }
+    } catch (e) { log(`aviso: limpeza inicial não feita (${e.message})`); }
+    github = createGithub({
+      user: githubUser,
+      cacheFile: caminhos.cacheGithub,
+      fetchFn,
+      log,
+    });
+    sistemas = createSistemas({ cacheFile: caminhos.cacheSistemas, fetchFn, log });
+    store.onChange(avisar);
+    github.onAtualizado(avisar);
+    sistemas.onAtualizado(avisar);
+
+    // A lista de sistemas acompanha o dados.json; mudou de verdade -> já confere de novo.
+    let assinatura = null;
+    const sincronizar = (dados) => {
+      const lista = listaDeSistemas(dados || {});
+      const nova = JSON.stringify(lista);
+      if (nova === assinatura) return;
+      const primeira = assinatura === null;
+      assinatura = nova;
+      sistemas.definir(lista);
+      if (!primeira && !fechou) Promise.resolve(sistemas.atualizar()).catch(() => {});
+    };
+    sincronizar(store.get());
+    store.onChange(sincronizar);
+  }
+
+  function iniciarServicos() {
+    github.iniciar();
+    sistemas.iniciar();
+  }
+
+  function pararServicos() {
+    sistemas?.parar();
+    github?.parar();
+    store?.fechar();
+  }
+
+  if (configurado) iniciarModoNormal();
 
   const ping = setInterval(() => {
     for (const res of clientes) {
@@ -189,7 +314,7 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
     const buf = await lerCorpo(req, LIMITE_FOTO);
     if (buf.length === 0) throw new HttpErro(400, 'Imagem vazia.');
     // Pasta de dados errada/ausente: não cria nada (o store recusa pelo mesmo motivo).
-    if (!fs.existsSync(dataDir)) throw new HttpErro(400, `Pasta de dados não encontrada (${dataDir}): confira o config.json ou rode npm run seed.`);
+    if (!fs.existsSync(cfg.dataDir)) throw new HttpErro(400, `Pasta de dados não encontrada (${cfg.dataDir}): confira o config.json ou rode npm run seed.`);
     if (normalizarAparencia(store.get().aparencia).fotos.length >= MAX_FOTOS) {
       throw new HttpErro(409, `A galeria já tem o máximo de ${MAX_FOTOS} fotos. Remova alguma antes de adicionar outra.`);
     }
@@ -228,6 +353,80 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
     enviarJson(res, 200, { dados });
   }
 
+  // Captura rápida: sempre devolve a interpretação; com confirmar:true e ok, também aplica a operação.
+  async function capturar(req, res) {
+    const a = await lerJson(req);
+    const corpo = a && typeof a === 'object' && !Array.isArray(a) ? a : {};
+    const interpretacao = interpretarCaptura(corpo.texto, { projetos: store.get().projetos || [], hoje: localDate() });
+    if (corpo.confirmar !== true) return enviarJson(res, 200, { interpretacao });
+    if (!interpretacao.ok) throw new HttpErro(400, interpretacao.motivo);
+    const dados = store.aplicar(interpretacao.op, interpretacao.args);
+    enviarJson(res, 200, { interpretacao, dados });
+  }
+
+  // relatorios/<hoje>.md: nunca sobrescreve um relatório que já existe.
+  function gerarRelatorio(res) {
+    const hoje = localDate();
+    const destino = path.join(caminhos.relatorios, `${hoje}.md`);
+    if (fs.existsSync(destino)) throw new HttpErro(409, `Já existe o relatório de hoje (relatorios/${hoje}.md).`);
+    fs.mkdirSync(caminhos.relatorios, { recursive: true });
+    const tmp = `${destino}.tmp`;
+    fs.writeFileSync(tmp, relatorioMarkdown(resumoSemana(store.get(), hoje)));
+    renomearComRetentativa(tmp, destino);
+    enviarJson(res, 200, { caminho: destino, relativo: `relatorios/${hoje}.md` });
+  }
+
+  function configuracaoAtual() {
+    const padrao = padraoDaConfiguracao();
+    return configurado
+      ? { configurado: true, atual: { nome: cfg.nome, githubUser: cfg.githubUser, dataDir: cfg.dataDir }, padrao }
+      : { configurado: false, padrao };
+  }
+
+  // Assistente de boas-vindas: cria a pasta, grava o config.json (por último) e liga o modo normal.
+  async function configurar(req, res) {
+    if (configurado) throw new HttpErro(409, 'O Constância já está configurado. Para mudar, edite o config.json e reinicie.');
+    const v = validarConfiguracao(await lerJson(req));
+    if (configurando) throw new HttpErro(409, 'Configuração em andamento.');
+    configurando = true;
+    try {
+      try {
+        fs.mkdirSync(v.dataDir, { recursive: true });
+        if (!fs.statSync(v.dataDir).isDirectory()) throw new Error('não é uma pasta');
+      } catch (e) {
+        throw new HttpErro(400, `Não consegui usar a pasta ${v.dataDir} (${e.code || e.message}). Escolha outra.`);
+      }
+      let migrados = [];
+      try {
+        migrados = fotosMigradas(migrarLayout(v.dataDir, (m) => registrarNoLog(v.dataDir, m)));
+        garantirEstrutura(v.dataDir);
+        const arquivo = path.join(v.dataDir, 'dados.json');
+        // Pasta que já tem dados.json (instalação anterior): mantém, não sobrescreve.
+        if (!fs.existsSync(arquivo)) {
+          const dados = v.exemplo ? dadosIniciais() : dadosVazios();
+          if (v.blocos) dados.aparencia = { ...dados.aparencia, blocos: v.blocos };
+          gravarDadosNovos(arquivo, dados);
+        }
+      } catch (e) {
+        throw new HttpErro(400, `Não consegui preparar a pasta ${v.dataDir} (${e.code || e.message}).`);
+      }
+      try {
+        gravarConfig(configPath, { nome: v.nome, githubUser: v.githubUser, dataDir: v.dataDir });
+      } catch (e) {
+        throw new HttpErro(500, `Não consegui gravar o config.json (${e.code || e.message}).`);
+      }
+      cfg = { dataDir: v.dataDir, docsDir: '', githubUser: v.githubUser, nome: v.nome };
+      iniciarModoNormal(migrados);
+      configurado = true;
+      iniciarServicos();
+      log(`configuração concluída (dados em ${cfg.dataDir})`);
+      avisar();
+    } finally {
+      configurando = false;
+    }
+    enviarJson(res, 200, { configurado: true, nome: cfg.nome, dataDir: cfg.dataDir });
+  }
+
   async function rotear(req, res, url) {
     const { pathname } = url;
     const metodo = req.method;
@@ -243,8 +442,16 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
     if (metodo === 'GET' && (pathname.startsWith('/painel/') || pathname.startsWith('/wallpaper/'))) {
       return servirEstatico(res, pathname);
     }
-    if (metodo === 'GET' && pathname === '/api/saude') return enviarJson(res, 200, { ok: true, versao: VERSAO });
-    if (metodo === 'GET' && pathname === '/api/config') return enviarJson(res, 200, { nome });
+    if (metodo === 'GET' && pathname === '/api/saude') return enviarJson(res, 200, { ok: true, versao: VERSAO, configurado });
+    if (pathname === '/api/configuracao') {
+      if (metodo === 'GET') return enviarJson(res, 200, configuracaoAtual());
+      if (metodo === 'POST') return configurar(req, res);
+    }
+    // Modo configuração: nada que dependa da pasta de dados funciona ainda.
+    if (!configurado && (pathname.startsWith('/api/') || pathname.startsWith('/fundo/'))) {
+      return enviarJson(res, 503, MSG_PENDENTE);
+    }
+    if (metodo === 'GET' && pathname === '/api/config') return enviarJson(res, 200, { nome: cfg.nome, configurado: true });
     if (metodo === 'GET' && pathname === '/api/dados') {
       return enviarJson(res, 200, { dados: store.get(), erro: store.erro() });
     }
@@ -260,12 +467,22 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
     }
     if (metodo === 'GET' && pathname === '/api/inicio') return enviarJson(res, 200, resumoInicio(store.get(), localDate()));
     if (metodo === 'GET' && pathname === '/api/wallpaper') {
+      const visao = visaoWallpaper(store.get(), localDate());
+      const aoVivo = sistemas.get();
       return enviarJson(res, 200, {
-        ...visaoWallpaper(store.get(), localDate()),
+        ...visao,
+        sistemas: visao.sistemas.map((s) => ({ ...s, ao_vivo: aoVivo[s.projetoId] ?? { estado: 'verificando' } })),
         github: github.get(),
         erro: store.erro(),
       });
     }
+    if (metodo === 'GET' && pathname === '/api/sistemas') return enviarJson(res, 200, { sistemas: sistemas.get() });
+    if (metodo === 'GET' && pathname === '/api/semana') return enviarJson(res, 200, resumoSemana(store.get(), localDate()));
+    if (metodo === 'POST' && pathname === '/api/semana/relatorio') {
+      await lerJson(req);
+      return gerarRelatorio(res);
+    }
+    if (metodo === 'POST' && pathname === '/api/captura') return capturar(req, res);
     if (metodo === 'POST' && pathname.startsWith('/api/op/')) {
       let op;
       try { op = decodeURIComponent(pathname.slice('/api/op/'.length)); } catch { throw new HttpErro(400, 'Caminho inválido.'); }
@@ -320,19 +537,17 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
         : (e instanceof OpError || e instanceof DocError) ? 400 : 500;
       if (status === 500) log(`erro: ${e.stack || e.message}`);
       if (res.headersSent) return res.end();
-      enviarJson(res, status, { erro: status === 500 ? 'Erro interno.' : e.message });
+      enviarJson(res, status, { erro: status === 500 && !(e instanceof HttpErro) ? 'Erro interno.' : e.message });
     }
   });
 
-  let fechou = false;
   const fechar = () => {
     if (fechou) return Promise.resolve();
     fechou = true;
     clearInterval(ping);
     for (const res of clientes) { try { res.end(); } catch { /* ignora */ } }
     clientes.clear();
-    github.parar();
-    store.fechar();
+    pararServicos();
     return new Promise((resolve) => {
       server.close(() => resolve());
       server.closeAllConnections?.();
@@ -342,14 +557,13 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
   return new Promise((resolve, reject) => {
     server.once('error', (err) => {
       clearInterval(ping);
-      github.parar();
-      store.fechar();
+      pararServicos();
       reject(err);
     });
     server.listen(port, '127.0.0.1', () => {
       const url = `http://127.0.0.1:${server.address().port}/`;
-      github.iniciar();
-      log(`servidor iniciado em ${url} (dados em ${dataDir})`);
+      if (configurado) iniciarServicos();
+      log(`servidor iniciado em ${url}${configurado ? ` (dados em ${cfg.dataDir})` : ' (modo configuração)'}`);
       resolve({ url, fechar });
     });
   });
@@ -358,6 +572,8 @@ export function criarServidor({ dataDir, docsDir = '', githubUser = '', nome = '
 // ---------- execução direta ----------
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const cfg = loadConfig();
+  // PAINEL_DATA_DIR no ambiente = configuração feita à mão: não entra no modo configuração.
+  const configPath = process.env.PAINEL_DATA_DIR ? undefined : CAMINHO_CONFIG;
   // Rodando oculto (wscript) não há console: qualquer erro não tratado vai para o log antes de sair.
   const fatal = (tipo) => (e) => {
     registrarNoLog(cfg.dataDir, `erro fatal (${tipo}): ${e?.stack || e}`);
@@ -367,7 +583,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   process.on('uncaughtException', fatal('uncaughtException'));
   process.on('unhandledRejection', fatal('unhandledRejection'));
   try {
-    const srv = await criarServidor(cfg);
+    const srv = await criarServidor({ ...cfg, configPath });
     console.log(`painel-dev em ${srv.url}`);
     const sair = () => srv.fechar().finally(() => process.exit(0));
     process.on('SIGINT', sair);

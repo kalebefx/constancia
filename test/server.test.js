@@ -284,7 +284,7 @@ for (const [rotulo, escrever] of [
 test('/api/config devolve só o nome, com as mesmas proteções de Host', async () => {
   const r = await fetch(base + '/api/config');
   assert.equal(r.status, 200);
-  assert.deepEqual(await r.json(), { nome: 'Fulana' });
+  assert.deepEqual(await r.json(), { nome: 'Fulana', configurado: true });
   const porta = new URL(base).port;
   const status = await new Promise((resolve, reject) => {
     http.get({ host: '127.0.0.1', port: porta, path: '/api/config', headers: { Host: 'evil.example.com' } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject);
