@@ -173,12 +173,12 @@ export const LAYOUT_PADRAO = Object.freeze({
   midia: Object.freeze({ x: 50, y: 3, escala: 1, alinhar: 'centro' }),
 });
 export const ALINHAMENTOS = ['esquerda', 'centro', 'direita'];
-const LAYOUT_CAMPOS = {
-  x: (v) => typeof v === 'number' && v >= 0 && v <= 100,
+const LAYOUT_CAMPOS = Object.freeze({ __proto__: null,
+  x: (v) => Number.isFinite(v) && v >= 0 && v <= 100,
   y: (v) => typeof v === 'number' && v >= 0 && v <= 100,
   escala: (v) => typeof v === 'number' && v >= 0.5 && v <= 1.6,
   alinhar: (v) => ALINHAMENTOS.includes(v),
-};
+});
 
 function normalizarLayout(l) {
   const src = l && typeof l === 'object' && !Array.isArray(l) ? l : {};
@@ -197,7 +197,7 @@ function validarLayout(l) {
     if (!BLOCOS.includes(k)) throw new OpError(`bloco desconhecido: ${k}`);
     if (!e || typeof e !== 'object' || Array.isArray(e)) throw new OpError(`layout.${k} deve ser um objeto`);
     for (const [c, v] of Object.entries(e)) {
-      if (!LAYOUT_CAMPOS[c]) throw new OpError(`campo desconhecido em layout.${k}: ${c}`);
+      if (!Object.hasOwn(LAYOUT_CAMPOS, c)) throw new OpError(`campo desconhecido em layout.${k}: ${c}`);
       if (!LAYOUT_CAMPOS[c](v)) {
         const regra = { x: 'um número de 0 a 100', y: 'um número de 0 a 100', escala: 'um número de 0.5 a 1.6', alinhar: 'esquerda, centro ou direita' }[c];
         throw new OpError(`layout.${k}.${c} deve ser ${regra}`);

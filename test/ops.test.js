@@ -700,3 +700,17 @@ test('visaoWallpaper: layout padrão e midia nos blocos', () => {
   assert.deepEqual(v.layout, LAYOUT_PADRAO);
   assert.equal(v.blocos.midia, true);
 });
+
+test('definirAparencia layout: nomes herdados, __proto__ e Infinity viram OpError; desfazer restaura', () => {
+  const ruim = (layout) => assert.throws(() => OPS.definirAparencia(base(), { layout }), OpError);
+  for (const c of ['constructor', 'toString', 'valueOf', 'hasOwnProperty']) ruim({ relogio: { [c]: 1 } });
+  ruim(JSON.parse('{"relogio":{"__proto__":1}}'));
+  ruim(JSON.parse('{"__proto__":{"x":1}}'));
+  for (const b of ['constructor', 'toString', 'hasOwnProperty']) ruim({ [b]: { x: 1 } });
+  ruim({ relogio: { x: Infinity } }); ruim({ relogio: { y: -Infinity } }); ruim({ relogio: { escala: Infinity } });
+  const antes = OPS.definirAparencia(base(), { layout: { projetos: { x: 10, escala: 1.2, alinhar: 'esquerda' } } }).data;
+  const depois = OPS.definirAparencia(antes, { layout: { projetos: { x: 90 }, relogio: { y: 5 } } }).data;
+  assert.notDeepEqual(depois.aparencia.layout, antes.aparencia.layout);
+  const desfeito = OPS.definirAparencia(depois, { layout: antes.aparencia.layout }).data;
+  assert.deepEqual(desfeito.aparencia.layout, antes.aparencia.layout);
+});
