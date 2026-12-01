@@ -1,7 +1,7 @@
 process.env.TZ = 'America/Sao_Paulo';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper, resumoInicio, fotoAtual, normalizarAparencia } from '../src/ops.js';
+import { OPS, OpError, progressoDe, tarefasDoDia, visaoWallpaper, resumoInicio, fotoAtual, normalizarAparencia, LAYOUT_PADRAO } from '../src/ops.js';
 
 const HOJE = '2026-11-29';
 
@@ -65,7 +65,7 @@ test('visaoWallpaper: filtra projetos e marca aguardando', () => {
   assert.equal(v.projetos[0].aguardando, false);
   assert.equal(v.projetos[1].aguardando, true);
   assert.equal(v.projetos[0].pct, 10);
-  assert.deepEqual(v.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true }, fotoAtual: null });
+  assert.deepEqual(v.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true }, layout: LAYOUT_PADRAO, fotoAtual: null });
 });
 
 test('visaoWallpaper: prazos de etapas e projetos, níveis, ordem', () => {
@@ -194,8 +194,8 @@ const FC = 'fundo-00112233.webp';
 
 test('normalizarAparencia: legado só com foto vira galeria de um item', () => {
   assert.deepEqual(normalizarAparencia({ foto: 'fundo.jpg', escurecer: 0.3 }),
-    { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
-  assert.deepEqual(normalizarAparencia(undefined), { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
+    { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true }, layout: LAYOUT_PADRAO });
+  assert.deepEqual(normalizarAparencia(undefined), { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true }, layout: LAYOUT_PADRAO });
   const n = normalizarAparencia({ fotos: [FA, 7, FA, '../x.jpg', FB], foto: 'nada.jpg', troca: 'xyz' });
   assert.deepEqual(n.fotos, [FA, FB]);
   assert.equal(n.foto, null);
@@ -543,7 +543,7 @@ test('editarProjeto: sistema válido, null remove, erros', () => {
 });
 
 test('blocos: padrão todos ligados, faltantes viram true, definirAparencia mescla', () => {
-  const todos = { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true };
+  const todos = { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true };
   assert.deepEqual(normalizarAparencia({}).blocos, todos);
   assert.deepEqual(normalizarAparencia({ blocos: { projetos: false } }).blocos, { ...todos, projetos: false });
   const d = OPS.definirAparencia(base(), { blocos: { projetos: false } }).data;
@@ -583,7 +583,7 @@ test('visaoWallpaper: sistemas ordenados por fase e nome, máx 4 + extras, sprin
   assert.equal(v.sistemas[1].repo, 'dono/b');
   assert.equal(v.sistemas[1].sprint, undefined);
   assert.equal(v.sistemas.some((s) => s.nome === 'Velho'), false);
-  assert.deepEqual(v.blocos, { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true });
+  assert.deepEqual(v.blocos, { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true });
 });
 
 test('visaoWallpaper: sem sistemas lista vazia e extras 0; aguardando incluído', () => {
@@ -652,4 +652,51 @@ test('remarcar item já concluído mantém a data; hoje explícito sobrescreve (
   assert.equal(OPS.marcarPrazo(p, { projetoId: 'a', prazoId: 'p1', feito: true }).data.projetos[0].prazos[0].feitoEm, '2026-11-20');
   const un = OPS.marcarTarefa(a, { id: 't1', feita: false }).data;
   assert.equal(OPS.marcarTarefa(un, { id: 't1', feita: true, hoje: '2026-11-20' }).data.tarefas[0].feitaEm, '2026-11-20');
+});
+
+// ---------- Task 12: layout editável do wallpaper ----------
+
+test('layout: padrão reproduz o desenho atual e preenche o que falta', () => {
+  assert.deepEqual(LAYOUT_PADRAO, {
+    relogio: { x: 50, y: 40, escala: 1, alinhar: 'centro' },
+    constancia: { x: 50, y: 62, escala: 1, alinhar: 'centro' },
+    sistemas: { x: 50, y: 74, escala: 1, alinhar: 'centro' },
+    projetos: { x: 96.8, y: 6, escala: 1, alinhar: 'direita' },
+    prazos: { x: 96.8, y: 88, escala: 1, alinhar: 'direita' },
+    midia: { x: 50, y: 3, escala: 1, alinhar: 'centro' },
+  });
+  assert.deepEqual(normalizarAparencia({}).layout, LAYOUT_PADRAO);
+  const l = normalizarAparencia({ layout: { relogio: { x: 10 }, prazos: { y: 'lixo', escala: 9, alinhar: 'x' }, outro: { x: 1 } } }).layout;
+  assert.deepEqual(l.relogio, { x: 10, y: 40, escala: 1, alinhar: 'centro' });
+  assert.deepEqual(l.prazos, LAYOUT_PADRAO.prazos);
+  assert.equal(l.outro, undefined);
+  l.relogio.x = 99; // cópia: não contamina o padrão
+  assert.equal(LAYOUT_PADRAO.relogio.x, 50);
+});
+
+test('definirAparencia layout: mescla parcial por bloco, valida e redefine com null', () => {
+  let d = OPS.definirAparencia(base(), { layout: { relogio: { x: 4, y: 8, alinhar: 'esquerda' } } }).data;
+  assert.deepEqual(d.aparencia.layout.relogio, { x: 4, y: 8, escala: 1, alinhar: 'esquerda' });
+  d = OPS.definirAparencia(d, { layout: { relogio: { escala: 1.6 }, midia: { x: 20 } } }).data;
+  assert.deepEqual(d.aparencia.layout.relogio, { x: 4, y: 8, escala: 1.6, alinhar: 'esquerda' });
+  assert.equal(d.aparencia.layout.midia.x, 20);
+  assert.deepEqual(d.aparencia.layout.prazos, LAYOUT_PADRAO.prazos);
+  assert.deepEqual(visaoWallpaper(d, HOJE).aparencia.layout, d.aparencia.layout);
+  assert.deepEqual(visaoWallpaper(d, HOJE).layout, d.aparencia.layout);
+  assert.deepEqual(OPS.definirAparencia(d, { layout: { relogio: { x: 0, y: 100, escala: 0.5 } } }).data.aparencia.layout.relogio, { x: 0, y: 100, escala: 0.5, alinhar: 'esquerda' });
+  assert.deepEqual(OPS.definirAparencia(d, { layout: null }).data.aparencia.layout, LAYOUT_PADRAO);
+  const ruim = (layout) => assert.throws(() => OPS.definirAparencia(base(), { layout }), OpError);
+  ruim([]); ruim('x'); ruim({ outro: { x: 1 } }); ruim({ relogio: null }); ruim({ relogio: [] });
+  ruim({ relogio: { z: 1 } }); ruim({ relogio: { x: -1 } }); ruim({ relogio: { x: 101 } }); ruim({ relogio: { y: '5' } });
+  ruim({ relogio: { x: NaN } }); ruim({ relogio: { escala: 0.4 } }); ruim({ relogio: { escala: 1.7 } });
+  ruim({ relogio: { alinhar: 'meio' } });
+  const antes = JSON.stringify(d);
+  assert.throws(() => OPS.definirAparencia(d, { layout: { relogio: { x: 5 }, midia: { x: 500 } } }), OpError);
+  assert.equal(JSON.stringify(d), antes);
+});
+
+test('visaoWallpaper: layout padrão e midia nos blocos', () => {
+  const v = visaoWallpaper(base(), HOJE);
+  assert.deepEqual(v.layout, LAYOUT_PADRAO);
+  assert.equal(v.blocos.midia, true);
 });

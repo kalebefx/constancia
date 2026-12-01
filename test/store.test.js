@@ -1,5 +1,6 @@
 process.env.TZ = 'America/Sao_Paulo';
 import { test, after } from 'node:test';
+import { LAYOUT_PADRAO } from '../src/ops.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -163,7 +164,7 @@ test('validação: campos opcionais ausentes ganham padrão', () => {
     assert.equal(s.erro(), null);
     const d = s.get();
     assert.deepEqual([d.tarefas, d.recorrentes, d.recorrentesFeitas], [[], [], {}]);
-    assert.deepEqual(d.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
+    assert.deepEqual(d.aparencia, { fotos: [], foto: null, escurecer: 0.45, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true }, layout: LAYOUT_PADRAO });
     assert.equal(d.projetos[0].id, 'p');
   } finally { s.fechar(); }
 });
@@ -252,7 +253,7 @@ test('aparencia legada (só foto) vira galeria de um item', () => {
   escrever(dir, { versao: 1, aparencia: { foto: 'fundo.jpg', escurecer: 0.3 } });
   const s = createStore(dir);
   try {
-    assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true } });
+    assert.deepEqual(s.get().aparencia, { fotos: ['fundo.jpg'], foto: 'fundo.jpg', escurecer: 0.3, troca: 'desligada', blocos: { relogio: true, constancia: true, sistemas: true, projetos: true, prazos: true, midia: true }, layout: LAYOUT_PADRAO });
   } finally { s.fechar(); }
 });
 

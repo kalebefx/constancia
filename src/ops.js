@@ -118,7 +118,7 @@ function slug(nome) {
 }
 
 const FASES = ['producao', 'beta', 'dev', 'ideia'];
-const BLOCOS = ['relogio', 'constancia', 'sistemas', 'projetos', 'prazos'];
+const BLOCOS = ['relogio', 'constancia', 'sistemas', 'projetos', 'prazos', 'midia'];
 
 const ordemFase = (f) => (FASES.includes(f) ? FASES.indexOf(f) : FASES.length);
 
@@ -163,6 +163,49 @@ export const MAX_FOTOS = 30;
 const RE_FOTO = /^fundo(-[0-9a-f]{8})?\.(jpg|png|webp)$/;
 export const nomeDeFotoValido = (n) => typeof n === 'string' && RE_FOTO.test(n);
 
+// Layout editável do wallpaper: x/y = âncora do bloco em % da tela; alinhar = lado do bloco que fica na âncora.
+export const LAYOUT_PADRAO = Object.freeze({
+  relogio: Object.freeze({ x: 50, y: 40, escala: 1, alinhar: 'centro' }),
+  constancia: Object.freeze({ x: 50, y: 62, escala: 1, alinhar: 'centro' }),
+  sistemas: Object.freeze({ x: 50, y: 74, escala: 1, alinhar: 'centro' }),
+  projetos: Object.freeze({ x: 96.8, y: 6, escala: 1, alinhar: 'direita' }),
+  prazos: Object.freeze({ x: 96.8, y: 88, escala: 1, alinhar: 'direita' }),
+  midia: Object.freeze({ x: 50, y: 3, escala: 1, alinhar: 'centro' }),
+});
+export const ALINHAMENTOS = ['esquerda', 'centro', 'direita'];
+const LAYOUT_CAMPOS = {
+  x: (v) => typeof v === 'number' && v >= 0 && v <= 100,
+  y: (v) => typeof v === 'number' && v >= 0 && v <= 100,
+  escala: (v) => typeof v === 'number' && v >= 0.5 && v <= 1.6,
+  alinhar: (v) => ALINHAMENTOS.includes(v),
+};
+
+function normalizarLayout(l) {
+  const src = l && typeof l === 'object' && !Array.isArray(l) ? l : {};
+  const out = {};
+  for (const k of BLOCOS) {
+    const e = src[k] && typeof src[k] === 'object' && !Array.isArray(src[k]) ? src[k] : {};
+    out[k] = { ...LAYOUT_PADRAO[k] };
+    for (const [c, ok] of Object.entries(LAYOUT_CAMPOS)) if (ok(e[c])) out[k][c] = e[c];
+  }
+  return out;
+}
+
+function validarLayout(l) {
+  if (!l || typeof l !== 'object' || Array.isArray(l)) throw new OpError('layout deve ser um objeto (ou nulo para restaurar)');
+  for (const [k, e] of Object.entries(l)) {
+    if (!BLOCOS.includes(k)) throw new OpError(`bloco desconhecido: ${k}`);
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw new OpError(`layout.${k} deve ser um objeto`);
+    for (const [c, v] of Object.entries(e)) {
+      if (!LAYOUT_CAMPOS[c]) throw new OpError(`campo desconhecido em layout.${k}: ${c}`);
+      if (!LAYOUT_CAMPOS[c](v)) {
+        const regra = { x: 'um número de 0 a 100', y: 'um número de 0 a 100', escala: 'um número de 0.5 a 1.6', alinhar: 'esquerda, centro ou direita' }[c];
+        throw new OpError(`layout.${k}.${c} deve ser ${regra}`);
+      }
+    }
+  }
+}
+
 /** Aparência no formato atual; aceita dados antigos (`{ foto, escurecer }`) sem perder nada. */
 export function normalizarAparencia(ap) {
   const a = ap && typeof ap === 'object' && !Array.isArray(ap) ? ap : {};
@@ -180,6 +223,7 @@ export function normalizarAparencia(ap) {
     escurecer: esc,
     troca: TROCAS.includes(a.troca) ? a.troca : 'desligada',
     blocos,
+    layout: normalizarLayout(a.layout),
   };
 }
 
@@ -297,7 +341,7 @@ export function visaoWallpaper(d, hoje, agora = new Date()) {
     if (p.sistema.repo) s.repo = p.sistema.repo;
     return s;
   });
-  return { projetos, prazos, sistemas, sistemasExtras: Math.max(0, sistemasTodos.length - 4), blocos: aparencia.blocos, aparencia };
+  return { projetos, prazos, sistemas, sistemasExtras: Math.max(0, sistemasTodos.length - 4), blocos: aparencia.blocos, layout: aparencia.layout, aparencia };
 }
 
 export function resumoInicio(d, hoje) {
@@ -645,8 +689,8 @@ export const OPS = {
   },
 
   definirAparencia(d, a = {}) {
-    if (a.foto === undefined && a.escurecer === undefined && a.troca === undefined && a.blocos === undefined) {
-      throw new OpError('informe foto, escurecer, troca e/ou blocos');
+    if (a.foto === undefined && a.escurecer === undefined && a.troca === undefined && a.blocos === undefined && a.layout === undefined) {
+      throw new OpError('informe foto, escurecer, troca, blocos e/ou layout');
     }
     if (a.blocos !== undefined) {
       if (!a.blocos || typeof a.blocos !== 'object' || Array.isArray(a.blocos)) throw new OpError('blocos deve ser um objeto');
@@ -655,6 +699,7 @@ export const OPS = {
         bool(v, `blocos.${k}`);
       }
     }
+    if (a.layout !== undefined && a.layout !== null) validarLayout(a.layout);
     if (a.foto !== undefined && a.foto !== null && typeof a.foto !== 'string') throw new OpError('foto deve ser texto ou nulo');
     if (a.escurecer !== undefined && (typeof a.escurecer !== 'number' || !(a.escurecer >= 0 && a.escurecer <= 1))) {
       throw new OpError('escurecer deve ser um número de 0 a 1');
@@ -669,6 +714,10 @@ export const OPS = {
       if (a.escurecer !== undefined) ap.escurecer = a.escurecer;
       if (a.troca !== undefined) ap.troca = a.troca;
       if (a.blocos !== undefined) ap.blocos = { ...ap.blocos, ...a.blocos };
+      if (a.layout === null) ap.layout = normalizarLayout(null);
+      else if (a.layout !== undefined) {
+        for (const [k, e] of Object.entries(a.layout)) ap.layout[k] = { ...ap.layout[k], ...e };
+      }
       return 'ajustou aparência do wallpaper';
     });
   },
