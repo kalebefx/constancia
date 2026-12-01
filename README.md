@@ -19,7 +19,7 @@ e sem dependências (só o Node.js). Seus dados ficam numa pasta sua, em arquivo
 
 Precisa de Windows 10 ou 11. O Node.js 22 ou mais novo é conferido pelo instalador (que oferece instalar pelo `winget`).
 
-1. **Baixe** o projeto: `git clone https://github.com/kalebefx/wallpaper-Interativo.git` e depois `cd wallpaper-Interativo`, ou baixe o zip do GitHub (Code > Download ZIP) e extraia numa pasta que você não vá apagar (ex.: `C:\Programas\constancia`).
+1. **Baixe** o projeto: `git clone https://github.com/kalebefx/constancia.git` e depois `cd constancia`, ou baixe o zip do GitHub (Code > Download ZIP) e extraia numa pasta que você não vá apagar (ex.: `C:\Programas\constancia`).
 2. **Instale**: abra o PowerShell nessa pasta e rode
 
    ```

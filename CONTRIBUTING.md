@@ -13,8 +13,8 @@ Obrigado por querer ajudar! Este guia é curto de propósito.
 ## Rodando em desenvolvimento
 
 ```powershell
-git clone https://github.com/kalebefx/wallpaper-Interativo
-cd wallpaper-Interativo
+git clone https://github.com/kalebefx/constancia
+cd constancia
 npm start        # http://127.0.0.1:3000/painel/
 npm test         # node --test
 ```
