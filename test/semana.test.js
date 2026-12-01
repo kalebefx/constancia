@@ -83,6 +83,48 @@ test('semana vazia e dados mínimos não quebram', () => {
   assert.match(relatorioMarkdown(r), /Nada concluído registrado nesta semana\./);
 });
 
+test('texto de usuário não vira cabeçalho nem seção falsa', () => {
+  const d = {
+    projetos: [{ id: 'a', nome: 'Alfa\n## falso', status: 'ativo', etapas: [], prazos: [] }],
+    tarefas: [
+      { id: 't1', texto: 'boa\n## 4. Falsa seção', feita: true, feitaEm: '2026-12-02', projetoId: 'a' },
+      { id: 't2', texto: '# titulo *forte* <b>', feita: true, feitaEm: '2026-12-02' },
+    ],
+  };
+  const md = relatorioMarkdown(resumoSemana(d, '2026-12-03'));
+  assert.equal([...md.matchAll(/^## /gm)].length, 5);
+  assert.equal([...md.matchAll(/^#{1,2} (?!Relatório|[1-5]\.)/gm)].length, 0);
+  assert.match(md, /- boa \\#\\# 4\. Falsa seção/);
+  assert.match(md, /- \\# titulo \\\*forte\\\* \\<b\\>/);
+  assert.match(md, /### Alfa \\#\\# falso/);
+});
+
+test('nomes iguais, "Geral" e chaves de protótipo não se misturam', () => {
+  const f = (id, nome) => ({ id, nome, status: 'ativo', etapas: [{ id: 'e', texto: `x-${id}`, feita: true, feitaEm: '2026-12-02' }], prazos: [] });
+  const d = {
+    projetos: [f('a', 'Geral'), f('b', 'Dup'), f('c', 'Dup'), f('d', 'constructor'), f('e', '__proto__')],
+    tarefas: [{ id: 't', texto: 'solta', feita: true, feitaEm: '2026-12-02' }],
+  };
+  const c = resumoSemana(d, '2026-12-03').concluidas;
+  assert.deepEqual(Object.keys(c).sort(), ['Dup (b)', 'Dup (c)', 'Geral', 'Geral (a)', '__proto__', 'constructor']);
+  assert.deepEqual(c.Geral, ['solta']);
+  assert.deepEqual(c['Geral (a)'], ['x-a']);
+});
+
+test('semana que cruza o ano', () => {
+  const d = {
+    tarefas: [
+      { id: 'a', texto: 'dez', feita: true, feitaEm: '2026-12-29' },
+      { id: 'b', texto: 'jan', feita: true, feitaEm: '2027-01-03' },
+      { id: 'c', texto: 'fora', feita: true, feitaEm: '2027-01-04' },
+    ],
+  };
+  const r = resumoSemana(d, '2026-12-31');
+  assert.equal(r.inicio, '2026-12-28');
+  assert.equal(r.fim, '2027-01-03');
+  assert.deepEqual(r.concluidas.Geral, ['dez', 'jan']);
+});
+
 test('relatório em markdown segue as cinco seções', () => {
   const md = relatorioMarkdown(resumoSemana(dados(), '2026-12-03'));
   assert.match(md, /^# Relatório da semana · 30\/11\/2026 a 06\/12\/2026/);
