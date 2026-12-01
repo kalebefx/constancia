@@ -120,6 +120,8 @@ function slug(nome) {
 const FASES = ['producao', 'beta', 'dev', 'ideia'];
 const BLOCOS = ['relogio', 'constancia', 'sistemas', 'projetos', 'prazos'];
 
+const ordemFase = (f) => (FASES.includes(f) ? FASES.indexOf(f) : FASES.length);
+
 function hojeDe(a) {
   return a.hoje === undefined ? localDate() : data(a.hoje, 'hoje');
 }
@@ -131,17 +133,22 @@ function sistemaValido(s) {
   const out = { descricao, fase: opcao(s.fase, FASES, 'sistema.fase') };
   if (s.urls !== undefined) {
     if (!Array.isArray(s.urls) || s.urls.length > 3) throw new OpError('sistema.urls deve ser uma lista de até 3 endereços');
-    out.urls = s.urls.map((u) => {
+    out.urls = s.urls.map((u0) => {
+      const u = typeof u0 === 'string' ? u0.trim() : '';
       let ok = false;
       try {
-        ok = typeof u === 'string' && ['http:', 'https:'].includes(new URL(u).protocol);
+        const url = new URL(u);
+        ok = ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && u.length <= 2000;
       } catch { /* inválida */ }
-      if (!ok) throw new OpError('sistema.urls aceita só endereços http:// ou https://');
+      if (!ok) throw new OpError('sistema.urls aceita só endereços http:// ou https:// (sem usuário/senha, até 2000 caracteres)');
       return u;
     });
+    if (new Set(out.urls).size !== out.urls.length) throw new OpError('sistema.urls tem endereços repetidos');
   }
   if (s.repo !== undefined) {
-    if (typeof s.repo !== 'string' || !/^[\w.-]+\/[\w.-]+$/.test(s.repo)) throw new OpError('sistema.repo deve ser no formato dono/nome');
+    if (typeof s.repo !== 'string' || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(s.repo) || s.repo.split('/').some((x) => x.startsWith('.'))) {
+      throw new OpError('sistema.repo deve ser no formato dono/nome');
+    }
     out.repo = s.repo;
   }
   out.noWallpaper = bool(s.noWallpaper, 'sistema.noWallpaper');
@@ -279,11 +286,12 @@ export function visaoWallpaper(d, hoje, agora = new Date()) {
   aparencia.fotoAtual = fotoAtual(aparencia, agora);
   const sistemasTodos = (d.projetos || [])
     .filter((p) => p.sistema?.noWallpaper === true && (p.status ?? 'ativo') !== 'arquivado')
-    .sort((x, y) => FASES.indexOf(x.sistema.fase) - FASES.indexOf(y.sistema.fase) || x.nome.localeCompare(y.nome, 'pt-BR'));
+    .sort((x, y) => ordemFase(x.sistema.fase) - ordemFase(y.sistema.fase) || x.nome.localeCompare(y.nome, 'pt-BR'));
   const sistemas = sistemasTodos.slice(0, 4).map((p) => {
     const s = { projetoId: p.id, nome: p.nome, descricao: p.sistema.descricao, fase: p.sistema.fase };
-    if (p.progresso?.tipo === 'contagem' && ['dev', 'beta'].includes(p.sistema.fase)) {
-      s.sprint = 'S' + String((p.progresso.feitos || 0) + 1).padStart(2, '0');
+    const feitos = p.progresso?.feitos || 0;
+    if (p.progresso?.tipo === 'contagem' && ['dev', 'beta'].includes(p.sistema.fase) && !(feitos >= p.progresso.total)) {
+      s.sprint = 'S' + String(feitos + 1).padStart(2, '0');
     }
     s.temUrl = Array.isArray(p.sistema.urls) && p.sistema.urls.length > 0;
     if (p.sistema.repo) s.repo = p.sistema.repo;
@@ -392,8 +400,9 @@ export const OPS = {
     const hoje = hojeDe(a);
     return mutar(d, (n) => {
       const t = achar(n.tarefas, a.id, 'tarefa');
+      const manter = a.hoje === undefined && t.feita === true && t.feitaEm;
       t.feita = feita;
-      if (feita) t.feitaEm = hoje;
+      if (feita) t.feitaEm = manter || hoje;
       else delete t.feitaEm;
       return `${feita ? 'concluiu' : 'desmarcou'}: ${t.texto}`;
     });
@@ -518,6 +527,7 @@ export const OPS = {
       const p = projeto(n, a.projetoId);
       if (temProg) {
         const tipo = p.progresso?.tipo;
+        if (!tipo) throw new OpError('o projeto não tem tipo de progresso definido');
         if (tipo === 'contagem') {
           if (!Number.isFinite(a.progresso) || a.progresso < 0) throw new OpError('progresso deve ser um número maior ou igual a 0');
           p.progresso.feitos = a.progresso;
@@ -552,8 +562,9 @@ export const OPS = {
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
       const e = achar(p.etapas, a.etapaId, 'etapa');
+      const manter = a.hoje === undefined && e.feita === true && e.feitaEm;
       e.feita = feita;
-      if (feita) e.feitaEm = hoje;
+      if (feita) e.feitaEm = manter || hoje;
       else delete e.feitaEm;
       return `${feita ? 'concluiu' : 'desmarcou'} etapa: ${e.texto} (${p.nome})`;
     });
@@ -603,8 +614,9 @@ export const OPS = {
     return mutar(d, (n) => {
       const p = projeto(n, a.projetoId);
       const pr = achar(p.prazos, a.prazoId, 'prazo');
+      const manter = a.hoje === undefined && pr.feito === true && pr.feitoEm;
       pr.feito = feito;
-      if (feito) pr.feitoEm = hoje;
+      if (feito) pr.feitoEm = manter || hoje;
       else delete pr.feitoEm;
       return `${feito ? 'concluiu' : 'desmarcou'} meta: ${pr.texto} (${p.nome})`;
     });

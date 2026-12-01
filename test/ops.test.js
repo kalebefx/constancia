@@ -594,3 +594,62 @@ test('visaoWallpaper: sem sistemas lista vazia e extras 0; aguardando incluído'
   d.projetos = d.projetos.filter((p) => p.id === 's3');
   assert.equal(visaoWallpaper(d, HOJE).sistemas[0].nome, 'Beta2');
 });
+
+// ---------- Task 2 (revisão): URLs, repo, minors ----------
+
+test('sistema.urls: trim, duplicadas, credenciais, javascript:, tamanho', () => {
+  const com = (urls) => OPS.editarProjeto(base(), { id: 'a', campos: { sistema: { descricao: 'x', fase: 'dev', urls, noWallpaper: true } } });
+  assert.deepEqual(com(['  https://exemplo.dev/a  ']).data.projetos[0].sistema.urls, ['https://exemplo.dev/a']);
+  assert.throws(() => com(['javascript:alert(1)']), OpError);
+  assert.throws(() => com(['http://u:p@exemplo.dev']), OpError);
+  assert.throws(() => com(['http://u@exemplo.dev']), OpError);
+  assert.throws(() => com(['https://exemplo.dev', ' https://exemplo.dev ']), OpError);
+  assert.throws(() => com(['https://exemplo.dev/' + 'a'.repeat(2000)]), OpError);
+  assert.throws(() => com(['']), OpError);
+});
+
+test('sistema.repo: rejeita segmentos de pontos e começando com ponto', () => {
+  const com = (repo) => OPS.editarProjeto(base(), { id: 'a', campos: { sistema: { descricao: 'x', fase: 'dev', repo, noWallpaper: true } } });
+  for (const r of ['../..', './.', 'a/..', '../a', '.a/b', 'a/.b', 'a/b/c', 'a b/c', 'a/']) assert.throws(() => com(r), OpError, r);
+  assert.equal(com('dono/meu-repo.js').data.projetos[0].sistema.repo, 'dono/meu-repo.js');
+});
+
+test('sistema: desfazer (definir -> null -> restaurar) volta ao original', () => {
+  const sis = { descricao: 'x', fase: 'beta', urls: ['https://a.dev'], repo: 'o/r', noWallpaper: true };
+  const d1 = OPS.editarProjeto(base(), { id: 'a', campos: { sistema: sis } }).data;
+  const d2 = OPS.editarProjeto(d1, { id: 'a', campos: { sistema: null } }).data;
+  const d3 = OPS.editarProjeto(d2, { id: 'a', campos: { sistema: d1.projetos[0].sistema } }).data;
+  assert.deepEqual(d3, d1);
+});
+
+test('visaoWallpaper: sem sprint quando feitos >= total; fase inválida vai por último', () => {
+  const d = comSistemas();
+  d.projetos.find((p) => p.id === 's1').progresso = { tipo: 'contagem', feitos: 17, total: 17 };
+  d.projetos.find((p) => p.id === 's6').sistema.fase = 'xyz';
+  d.projetos = d.projetos.filter((p) => ['s1', 's2', 's6'].includes(p.id));
+  const v = visaoWallpaper(d, HOJE);
+  assert.equal(v.sistemas.find((s) => s.nome === 'Zeta').sprint, undefined);
+  assert.deepEqual(v.sistemas.map((s) => s.nome), ['Alfa2', 'Zeta', 'Gama']);
+});
+
+test('fecheiPorHoje: projeto sem progresso dá erro claro; falha parcial não altera dados', () => {
+  const d = base();
+  delete d.projetos[0].progresso;
+  assert.throws(() => OPS.fecheiPorHoje(d, { projetoId: 'a', resumo: 'x', progresso: 3 }), /tipo de progresso/);
+  const c = comContagem();
+  const antes = structuredClone(c);
+  assert.throws(() => OPS.fecheiPorHoje(c, { projetoId: 'o', resumo: 'x', progresso: -2, nota: 'n' }), OpError);
+  assert.deepEqual(c, antes);
+});
+
+test('remarcar item já concluído mantém a data; hoje explícito sobrescreve (desfazer)', () => {
+  const a = OPS.marcarTarefa(base(), { id: 't1', feita: true, hoje: '2026-11-20' }).data;
+  assert.equal(OPS.marcarTarefa(a, { id: 't1', feita: true }).data.tarefas[0].feitaEm, '2026-11-20');
+  assert.equal(OPS.marcarTarefa(a, { id: 't1', feita: true, hoje: '2026-11-25' }).data.tarefas[0].feitaEm, '2026-11-25');
+  const e = OPS.marcarEtapa(base(), { projetoId: 'a', etapaId: 'e1', feita: true, hoje: '2026-11-20' }).data;
+  assert.equal(OPS.marcarEtapa(e, { projetoId: 'a', etapaId: 'e1', feita: true }).data.projetos[0].etapas[0].feitaEm, '2026-11-20');
+  const p = OPS.marcarPrazo(base(), { projetoId: 'a', prazoId: 'p1', feito: true, hoje: '2026-11-20' }).data;
+  assert.equal(OPS.marcarPrazo(p, { projetoId: 'a', prazoId: 'p1', feito: true }).data.projetos[0].prazos[0].feitoEm, '2026-11-20');
+  const un = OPS.marcarTarefa(a, { id: 't1', feita: false }).data;
+  assert.equal(OPS.marcarTarefa(un, { id: 't1', feita: true, hoje: '2026-11-20' }).data.tarefas[0].feitaEm, '2026-11-20');
+});
