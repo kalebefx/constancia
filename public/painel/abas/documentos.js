@@ -14,6 +14,7 @@ let filtro = '';
 let carregandoDoc = false;
 let salvando = false;
 let ativo = false;
+let pedido = null; // arquivo pedido pela rota, aberto assim que a lista chegar
 
 const CHAVE_ULTIMO = 'painel.docAtual';
 
@@ -32,10 +33,12 @@ export function iniciar(ctx) {
   window.addEventListener('focus', () => { if (ativo) atualizarDoDisco(); });
 }
 
-export function aoEntrar() {
+/** `sub` (ex.: #documentos/relatorios/2026-12-06.md) abre aquele arquivo direto. */
+export function aoEntrar(sub) {
   ativo = true;
+  pedido = typeof sub === 'string' && sub ? sub : null;
   carregarLista();
-  if (atual) atualizarDoDisco();
+  if (atual && !pedido) atualizarDoDisco();
 }
 export function aoSair() { ativo = false; }
 
@@ -50,6 +53,16 @@ async function carregarLista() {
   } catch (e) {
     erroLista = e.message;
     lista = lista || [];
+  }
+  if (pedido) {
+    const alvo = pedido;
+    pedido = null;
+    if (lista.some((d) => d.caminho === alvo)) {
+      modo = 'ver';
+      if (alvo === atual) { await atualizarDoDisco(); redesenhar(); return; }
+      await abrir(alvo);
+      return;
+    }
   }
   if (!atual && lista.length) {
     let ultimo = null;
@@ -168,17 +181,54 @@ function marcarEstado() {
 
 // ---------- nomes amigáveis ----------
 
-export function nomeAmigavel(caminho) {
-  if (!caminho) return '';
-  const base = caminho.split('/').pop().replace(/\.md$/i, '');
-  const limpo = base.replace(/[-_]+/g, ' ').trim();
+function legivel(base) {
+  const limpo = base.replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!limpo) return '';
   if (limpo === limpo.toUpperCase()) return limpo.charAt(0) + limpo.slice(1).toLowerCase();
   return limpo.charAt(0).toUpperCase() + limpo.slice(1);
 }
 
+// "2026-11-29-design" -> { data: '29/11/2026', iso, resto: 'design' }; datas impossíveis não contam.
+const RE_COM_DATA = /^(\d{4})-(\d{2})-(\d{2})(?:[-_ ](.*))?$/;
+function partesComData(base) {
+  const m = RE_COM_DATA.exec(base);
+  if (!m) return null;
+  const [a, mes, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const dt = new Date(a, mes - 1, d);
+  if (dt.getFullYear() !== a || dt.getMonth() !== mes - 1 || dt.getDate() !== d) return null;
+  return { data: `${m[3]}/${m[2]}/${m[1]}`, iso: `${m[1]}-${m[2]}-${m[3]}`, resto: m[4] || '' };
+}
+const baseDe = (caminho) => caminho.split('/').pop().replace(/\.md$/i, '');
+
+const PASTAS = { relatorios: 'Relatórios', documentos: 'Documentos', projetos: 'Projetos', arquivo: 'Arquivo', notas: 'Notas' };
+
+/** Nome para pessoas: "2026-11-29-design.md" -> "Design · 29/11/2026"; "relatorios/2026-12-06.md" -> "Relatório da semana · 06/12/2026". */
+export function nomeAmigavel(caminho) {
+  if (!caminho) return '';
+  const partes = caminho.split('/');
+  const base = baseDe(partes.pop());
+  const pc = partesComData(base);
+  if (pc) {
+    const resto = legivel(pc.resto);
+    if (resto) return `${resto} · ${pc.data}`;
+    return partes[partes.length - 1]?.toLowerCase() === 'relatorios' ? `Relatório da semana · ${pc.data}` : pc.data;
+  }
+  return legivel(base) || base;
+}
+
 function nomePasta(pasta) {
   if (!pasta) return 'Principais';
-  return pasta.split('/').map((p) => nomeAmigavel(`${p}.md`)).join(' › ');
+  return pasta.split('/').map((p) => PASTAS[p.toLowerCase()] || legivel(p) || p).join(' › ');
+}
+
+/** Na pasta: primeiro os arquivos sem data (A–Z), depois os datados, do mais novo para o mais antigo. */
+function ordemNaPasta(a, b) {
+  const da = partesComData(baseDe(a.caminho));
+  const db = partesComData(baseDe(b.caminho));
+  if (!da && !db) return nomeAmigavel(a.caminho).localeCompare(nomeAmigavel(b.caminho), 'pt-BR');
+  if (!da) return -1;
+  if (!db) return 1;
+  return db.iso.localeCompare(da.iso) || a.caminho.localeCompare(b.caminho);
 }
 
 // ---------- desenho ----------
@@ -198,7 +248,7 @@ function arvore() {
   const chaves = [...grupos.keys()].sort((a, b) => (a === '' ? -1 : b === '' ? 1 : a.localeCompare(b)));
   return h('div', { class: 'doc-grupos' }, chaves.map((k) => h('div', { class: 'doc-grupo' },
     h('p', { class: 'doc-pasta' }, icone('pasta', 14), h('span', { text: nomePasta(k) })),
-    h('ul', { class: 'doc-lista' }, grupos.get(k).map((d) => {
+    h('ul', { class: 'doc-lista' }, [...grupos.get(k)].sort(ordemNaPasta).map((d) => {
       const eh = d.caminho === atual;
       return h('li', null, h('button', {
         type: 'button', class: `doc-item ${eh && temAlteracoes() ? 'sujo' : ''}`, 'aria-current': eh ? 'true' : null,

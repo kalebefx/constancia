@@ -8,12 +8,18 @@ import * as projetos from './abas/projetos.js';
 import * as metas from './abas/metas.js';
 import * as documentos from './abas/documentos.js';
 import * as aparencia from './abas/aparencia.js';
+import * as semana from './abas/semana.js';
+import * as captura from './captura.js';
+
+// Rotas antigas que continuam funcionando (links salvos): #metas -> #prazos.
+const APELIDOS = { metas: 'prazos' };
 
 const ABAS = [
   { id: 'inicio', rotulo: 'Início', icone: 'inicio', mod: inicio },
   { id: 'hoje', rotulo: 'Hoje', icone: 'hoje', mod: hoje },
   { id: 'projetos', rotulo: 'Projetos', icone: 'projetos', mod: projetos },
-  { id: 'metas', rotulo: 'Metas', icone: 'metas', mod: metas },
+  { id: 'prazos', rotulo: 'Prazos', icone: 'metas', mod: metas },
+  { id: 'semana', rotulo: 'Semana', icone: 'trofeu', mod: semana },
   { id: 'documentos', rotulo: 'Documentos', icone: 'documentos', mod: documentos },
   { id: 'aparencia', rotulo: 'Aparência', icone: 'aparencia', mod: aparencia },
 ];
@@ -50,19 +56,28 @@ async function carregarConfig() {
 function lerRota() {
   let bruto = location.hash.slice(1);
   try { bruto = decodeURIComponent(bruto); } catch { /* hash estranho: ignora */ }
-  const [id, ...resto] = bruto.split('/');
-  return { aba: ABAS.find((a) => a.id === id) || ABAS[0], sub: resto.join('/') || null };
+  const [idBruto, ...resto] = bruto.split('/');
+  const apelido = Object.hasOwn(APELIDOS, idBruto);
+  const id = apelido ? APELIDOS[idBruto] : idBruto;
+  return { aba: ABAS.find((a) => a.id === id) || ABAS[0], sub: resto.join('/') || null, apelido };
+}
+
+/** Fecha a gaveta de projeto aberta (trocar de aba não pode deixá-la por cima da aba nova). */
+function fecharGaveta() {
+  document.querySelectorAll('dialog.drawer[open]').forEach((d) => d.close());
 }
 
 function mudarRota({ inicial = false } = {}) {
-  const { aba, sub } = lerRota();
+  const { aba, sub, apelido } = lerRota();
   const trocou = aba !== abaAtiva;
   if (trocou) {
     abaAtiva?.mod.aoSair?.();
     abaAtiva = aba;
     document.title = tituloDa(aba);
+    // #projetos/<id> reaproveita a gaveta aberta (fechar agora atropelaria a reabertura)
+    if (!(aba.id === 'projetos' && sub)) fecharGaveta();
   }
-  if (sub) history.replaceState(null, '', `#${aba.id}`);
+  if (sub || apelido) history.replaceState(null, '', `#${aba.id}`);
   desenharNav();
   fecharMenuMobile();
   if (trocou) {
@@ -114,7 +129,7 @@ function contarBadges() {
     }
   }
   return { hoje: pend ? { n: pend, rot: `${pend} pendente${pend > 1 ? 's' : ''}` } : null,
-    metas: atrasadas ? { n: atrasadas, rot: `${atrasadas} atrasada${atrasadas > 1 ? 's' : ''}`, perigo: true } : null };
+    prazos: atrasadas ? { n: atrasadas, rot: `${atrasadas} atrasado${atrasadas > 1 ? 's' : ''}`, perigo: true } : null };
 }
 
 function desenharNav() {
@@ -226,6 +241,7 @@ function iniciar() {
   ajustarLateral();
 
   for (const a of ABAS) a.mod.iniciar?.({ redesenhar: () => redesenharAba(a.id) });
+  captura.iniciar();
 
   aoMudar(desenhar);
   window.addEventListener('hashchange', () => mudarRota());
@@ -233,6 +249,17 @@ function iniciar() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && $('lateral').classList.contains('aberta')) { fecharMenuMobile(); $('menu-btn').focus(); }
     const digitando = ehDigitavel(e.target);
+    // captura rápida: Ctrl+K em qualquer lugar; "/" quando não se está digitando (no teclado ABNT o "/" pode vir com AltGr)
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      captura.abrir();
+      return;
+    }
+    if (e.key === '/' && !digitando && !e.metaKey && !e.defaultPrevented) {
+      e.preventDefault();
+      captura.abrir();
+      return;
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !digitando) {
       if (desfazerUltimo()) e.preventDefault();
     }

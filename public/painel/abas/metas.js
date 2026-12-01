@@ -1,4 +1,5 @@
-// Aba Metas: todas as metas (prazos) de todos os projetos, agrupadas por quando vencem.
+// Aba Prazos (hash #prazos; #metas antigo redireciona): todos os prazos de todos os projetos, agrupados por quando vencem.
+// Os dados continuam em `prazos` (o nome "metas" do arquivo e das funções é só histórico).
 import { h, icone, cabecalho, vazio, dica, botaoIcone, chipContagem, diasEntre, fmtCurto, dataValida, novoId } from '../ui.js';
 import { estado, executar, projetoPorId, projetosSelecionaveis } from '../estado.js';
 import { ponto, seletorProjeto } from '../componentes.js';
@@ -13,7 +14,7 @@ const NO_PAINEL = ['ativo', 'aguardando'];
 export function iniciar(ctx) { redesenhar = ctx.redesenhar; }
 
 const GRUPOS = [
-  { id: 'atrasadas', titulo: 'Atrasadas', teste: (d) => d < 0, classe: 'grupo-perigo' },
+  { id: 'atrasadas', titulo: 'Atrasados', teste: (d) => d < 0, classe: 'grupo-perigo' },
   { id: 'semana', titulo: 'Esta semana', teste: (d) => d >= 0 && d <= 6, ajuda: 'Hoje e os próximos 6 dias.' },
   { id: 'mes', titulo: 'Este mês', teste: (d) => d >= 7 && d <= 30, ajuda: 'Entre 1 semana e 1 mês.' },
   { id: 'depois', titulo: 'Depois', teste: (d) => d > 30 },
@@ -42,8 +43,8 @@ function linhaMeta({ p, pr, dias }) {
         h('span', { class: 'linha-sub', text: fmtCurto(pr.data) }))),
     !pr.feito ? chipContagem(dias) : null,
     h('div', { class: 'acoes' },
-      botaoIcone('lapis', `Editar meta: ${pr.texto}`, () => editarMeta(p, pr)),
-      botaoIcone('lixo', `Excluir meta: ${pr.texto}`, () => excluirMeta(p, pr), { class: 'btn-icone-perigo' })));
+      botaoIcone('lapis', `Editar prazo: ${pr.texto}`, () => editarMeta(p, pr)),
+      botaoIcone('lixo', `Excluir prazo: ${pr.texto}`, () => excluirMeta(p, pr), { class: 'btn-icone-perigo' })));
 }
 
 async function adicionar(e) {
@@ -56,15 +57,15 @@ async function adicionar(e) {
   const texto = inT.value.trim();
   const projs = projetosSelecionaveis(NO_PAINEL);
   const pid = projetoSel && projetoPorId(projetoSel) ? projetoSel : projs[0]?.id;
-  if (!texto) { erro.textContent = 'Escreva a meta. Ex.: “API no ar”.'; inT.focus(); return; }
-  if (!dataValida(inD.value)) { erro.textContent = 'Escolha a data da meta.'; inD.focus(); return; }
+  if (!texto) { erro.textContent = 'Escreva o prazo. Ex.: “API no ar”.'; inT.focus(); return; }
+  if (!dataValida(inD.value)) { erro.textContent = 'Escolha a data do prazo.'; inD.focus(); return; }
   if (!pid) { erro.textContent = 'Escolha um projeto.'; return; }
   const id = novoId();
   const data = inD.value;
   inT.value = '';
   inD.value = '';
   const ok = await executar('adicionarPrazo', { projetoId: pid, id, texto, data }, {
-    msg: `Meta criada em ${projetoPorId(pid)?.nome || 'projeto'}.`,
+    msg: `Prazo criado em ${projetoPorId(pid)?.nome || 'projeto'}.`,
     desfazer: [['removerPrazo', { projetoId: pid, prazoId: id }]],
   });
   if (!ok) { inT.value = texto; inD.value = data; }
@@ -75,21 +76,21 @@ function formAdicionar() {
   if (!projs.length) {
     return h('div', { class: 'card' }, vazio({
       icone: 'projetos',
-      titulo: 'Metas pertencem a projetos ativos.',
+      titulo: 'Prazos pertencem a projetos ativos.',
       texto: 'Crie um projeto (ou comece uma ideia) e depois defina as datas importantes dele aqui.',
       botao: { rotulo: 'Novo projeto', acao: () => novoProjeto() },
     }));
   }
   if (!projetoSel || !projs.some((p) => p.id === projetoSel)) projetoSel = projs[0].id;
-  return h('form', { class: 'card quick-card', onsubmit: adicionar, 'aria-label': 'Adicionar meta' },
+  return h('form', { class: 'card quick-card', onsubmit: adicionar, 'aria-label': 'Adicionar prazo' },
     h('div', { class: 'quick' },
       h('span', { class: 'quick-ic' }, icone('metas', 18)),
-      h('input', { class: 'quick-input', 'data-draft': 'mt-texto', placeholder: 'Nova meta… (ex.: API no ar)', 'aria-label': 'Nova meta', maxlength: 200, autocomplete: 'off' }),
+      h('input', { class: 'quick-input', 'data-draft': 'mt-texto', placeholder: 'Novo prazo… (ex.: API no ar)', 'aria-label': 'Novo prazo', maxlength: 200, autocomplete: 'off' }),
       h('button', { type: 'submit', class: 'btn btn-pri', 'data-k': 'mt-add' }, 'Adicionar')),
     h('div', { class: 'quick-opcoes' },
-      h('label', { class: 'rot-inline' }, 'Até', h('input', { type: 'date', class: 'input input-sm', 'data-draft': 'mt-data', 'aria-label': 'Data da meta', min: estado.dia })),
+      h('label', { class: 'rot-inline' }, 'Até', h('input', { type: 'date', class: 'input input-sm', 'data-draft': 'mt-data', 'aria-label': 'Data do prazo', min: estado.dia })),
       h('label', { class: 'rot-inline' }, 'Projeto', seletorProjeto({ valor: projetoSel, obrigatorio: true, status: NO_PAINEL, onchange: (e) => { projetoSel = e.target.value; }, k: 'mt-proj' })),
-      dica('Uma meta é uma data importante de um projeto. Marque quando cumprir.'),
+      dica('Um prazo é uma data importante de um projeto. Marque quando cumprir. Dica: Ctrl+K e “prazo: texto #projeto 15/12” também cria.'),
       h('p', { class: 'campo-erro', role: 'alert' })));
 }
 
@@ -101,10 +102,10 @@ export function render() {
   const atrasadas = pendentes.filter((m) => m.dias !== null && m.dias < 0).length;
   const semana = pendentes.filter((m) => m.dias !== null && m.dias >= 0 && m.dias <= 6).length;
   const partes = [];
-  if (atrasadas) partes.push(`${atrasadas} atrasada${atrasadas > 1 ? 's' : ''}`);
+  if (atrasadas) partes.push(`${atrasadas} atrasado${atrasadas > 1 ? 's' : ''}`);
   if (semana) partes.push(`${semana} nesta semana`);
   const sub = pendentes.length
-    ? `${pendentes.length} meta${pendentes.length > 1 ? 's' : ''} pela frente${partes.length ? ` · ${partes.join(' · ')}` : ''}.`
+    ? `${pendentes.length} prazo${pendentes.length > 1 ? 's' : ''} pela frente${partes.length ? ` · ${partes.join(' · ')}` : ''}.`
     : 'As datas importantes de todos os seus projetos, num lugar só.';
 
   const grupos = GRUPOS.map((g) => {
@@ -124,18 +125,18 @@ export function render() {
   const det = h('details', {
     class: 'card concluidas', ontoggle: (e) => { concluidasAbertas = e.currentTarget.open; },
   },
-  h('summary', { class: 'concluidas-sum' }, icone('chevron', 16), `Concluídas (${feitas.length})`),
-  feitas.length ? h('ul', { class: 'lista-metas' }, feitas.map(linhaMeta)) : h('p', { class: 'card-sub', text: 'As metas que você cumprir vêm pra cá.' }));
+  h('summary', { class: 'concluidas-sum' }, icone('chevron', 16), `Cumpridos (${feitas.length})`),
+  feitas.length ? h('ul', { class: 'lista-metas' }, feitas.map(linhaMeta)) : h('p', { class: 'card-sub', text: 'Os prazos que você cumprir vêm pra cá.' }));
   det.open = concluidasAbertas;
 
   return h('div', { class: 'view' },
-    cabecalho('Metas', sub),
+    cabecalho('Prazos', sub),
     formAdicionar(),
     grupos.length ? grupos : (projetosSelecionaveis(NO_PAINEL).length ? h('div', { class: 'card' }, vazio({
       icone: 'metas',
-      titulo: 'Nenhuma meta pendente.',
+      titulo: 'Nenhum prazo pendente.',
       texto: 'Que tal definir a próxima? Uma data ajuda a transformar um plano em ação.',
-      botao: { rotulo: 'Definir uma meta', acao: () => document.querySelector('[data-draft="mt-texto"]')?.focus() },
+      botao: { rotulo: 'Definir um prazo', acao: () => document.querySelector('[data-draft="mt-texto"]')?.focus() },
     })) : null),
     det);
 }

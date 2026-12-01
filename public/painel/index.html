@@ -7,6 +7,8 @@
   <title>Painel</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230F172A'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11.5' fill='none' stroke='%2322C55E' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="painel.css">
+  <link rel="stylesheet" href="css/captura.css">
+  <link rel="stylesheet" href="css/semana.css">
   <script type="module" src="painel.js"></script>
 </head>
 <body>
@@ -38,6 +40,7 @@
         <div class="sync" id="sync" role="status" data-estado="conectando">
           <span class="sync-ponto" aria-hidden="true"></span><span class="sync-txt">conectando…</span>
         </div>
+        <button type="button" class="btn btn-pri captura-btn" id="captura-btn" aria-label="Anotar (captura rápida)" aria-keyshortcuts="Control+K /" title="Captura rápida (Ctrl+K ou /)"><span class="captura-btn-rot">Anotar</span><kbd>Ctrl K</kbd></button>
       </header>
       <div id="banner" class="banner" hidden></div>
       <main id="conteudo" class="conteudo" tabindex="-1">

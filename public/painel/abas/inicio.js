@@ -1,5 +1,5 @@
-// Aba Início: resumo do dia, sequência, próximas metas, projetos ativos e o que precisa de atenção.
-import { h, icone, cabecalho, barra, chipContagem, diasEntre, fmtCurto, novoId, dataValida, rotuloDia } from '../ui.js';
+// Aba Início: resumo do dia, sequência, próximos prazos, projetos ativos e o que precisa de atenção.
+import { h, icone, cabecalho, barra, chipContagem, diasEntre, fmtCurto, novoId, dataValida, rotuloDia, diaSemana } from '../ui.js';
 import { estado, executar, progressoDe, corDe, projetoPorId } from '../estado.js';
 import { ponto, badgeStatus } from '../componentes.js';
 import { abrirProjeto, novoProjeto } from './projetos.js';
@@ -73,7 +73,7 @@ function quickAdd() {
     h('button', { type: 'submit', class: 'btn btn-pri' }, 'Adicionar'));
 }
 
-function cardMetas(metas) {
+function cardPrazos(metas) {
   const lista = (metas || []).filter((m) => m && dataValida(m.data));
   const corpo = lista.length
     ? h('ul', { class: 'lista-simples' }, lista.map((m) => {
@@ -86,12 +86,12 @@ function cardMetas(metas) {
         chipContagem(diasEntre(estado.dia, m.data)));
     }))
     : h('div', { class: 'mini-vazio' },
-      h('p', { text: 'Nenhuma meta com data ainda. Metas são as datas importantes dos seus projetos.' }),
-      h('a', { class: 'btn btn-sec btn-sm', href: '#metas' }, icone('mais', 15), 'Criar uma meta'));
-  return h('section', { class: 'card', 'aria-labelledby': 'ini-metas' },
+      h('p', { text: 'Nenhum prazo com data ainda. Prazos são as datas importantes dos seus projetos.' }),
+      h('a', { class: 'btn btn-sec btn-sm', href: '#prazos' }, icone('mais', 15), 'Criar um prazo'));
+  return h('section', { class: 'card', 'aria-labelledby': 'ini-prazos' },
     h('div', { class: 'card-topo' },
-      h('h3', { class: 'card-titulo', id: 'ini-metas' }, icone('metas', 17), 'Próximas metas'),
-      lista.length ? h('a', { class: 'link-seta', href: '#metas' }, 'Todas', icone('seta', 15)) : null),
+      h('h3', { class: 'card-titulo', id: 'ini-prazos' }, icone('metas', 17), 'Próximos prazos'),
+      lista.length ? h('a', { class: 'link-seta', href: '#prazos' }, 'Todos', icone('seta', 15)) : null),
     corpo);
 }
 
@@ -107,13 +107,13 @@ function itensAtencao() {
         h('span', { class: 'atencao-ic' }, icone('metas', 16)),
         h('div', { class: 'atencao-tx' },
           h('span', { class: 'linha-tit', text: pr.texto }),
-          h('span', { class: 'linha-sub', text: `Meta de ${p.nome} · ${d === -1 ? 'atrasada há 1 dia' : `atrasada há ${-d} dias`}` })),
+          h('span', { class: 'linha-sub', text: `Prazo de ${p.nome} · ${d === -1 ? 'atrasado há 1 dia' : `atrasado há ${-d} dias`}` })),
         h('button', {
           type: 'button', class: 'btn btn-sec btn-sm',
           onclick: () => executar('marcarPrazo', { projetoId: p.id, prazoId: pr.id, feito: true }, {
-            msg: 'Meta concluída!', desfazer: [['marcarPrazo', { projetoId: p.id, prazoId: pr.id, feito: false }]],
+            msg: 'Prazo cumprido!', desfazer: [['marcarPrazo', { projetoId: p.id, prazoId: pr.id, feito: false }]],
           }),
-        }, icone('check', 15), 'Concluir')));
+        }, icone('check', 15), 'Cumprido')));
     }
   }
   const adiadas = estado.dados.tarefas.filter((t) => !t.feita && t.adiamentos >= 3);
@@ -178,12 +178,25 @@ function secaoProjetos() {
     corpo);
 }
 
+/** No domingo, um convite para a revisão da semana (nos outros dias, só o botão no topo). */
+function cardDomingo() {
+  if (diaSemana(estado.dia) !== 0) return null;
+  return h('section', { class: 'card semana-domingo', 'aria-labelledby': 'ini-domingo' },
+    h('span', { class: 'semana-domingo-ic' }, icone('trofeu', 20)),
+    h('div', null,
+      h('p', { class: 'semana-domingo-tit', id: 'ini-domingo', text: 'É domingo: que tal revisar a semana?' }),
+      h('p', { class: 'card-sub', text: 'Veja o que você concluiu, o que ficou para trás e quais projetos ficaram parados. Leva 2 minutos.' }),
+      h('a', { class: 'btn btn-pri btn-sm', href: '#semana' }, icone('seta', 15), 'Revisar a semana')));
+}
+
 export function render() {
   const ini = estado.inicio || {};
   return h('div', { class: 'view' },
-    cabecalho('Início', 'Um resumo do seu dia e do que vem pela frente.'),
+    cabecalho('Início', 'Um resumo do seu dia e do que vem pela frente.',
+      h('a', { class: 'btn btn-sec btn-sm', href: '#semana', title: 'Revisão da semana: concluídos, atrasos e relatório' }, icone('trofeu', 15), 'Revisar a semana')),
+    cardDomingo(),
     quickAdd(),
     h('div', { class: 'grade-stats' }, cardDia(ini.tarefasHoje), cardSequencia(Number(ini.sequenciaDias) || 0), cardProjetos()),
-    h('div', { class: 'grade-2' }, cardMetas(ini.proximasMetas), cardAtencao()),
+    h('div', { class: 'grade-2' }, cardPrazos(ini.proximasMetas), cardAtencao()),
     secaoProjetos());
 }
