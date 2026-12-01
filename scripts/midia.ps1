@@ -68,7 +68,10 @@ function Montar-Estado() {
   $tocando = ($pb.PlaybackStatus -eq [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus]::Playing)
   $dur = [Math]::Max(0.0, ($tl.EndTime - $tl.StartTime).TotalSeconds)
   $pos = ($tl.Position - $tl.StartTime).TotalSeconds
-  if ($tocando) { $pos += ([DateTimeOffset]::UtcNow - $tl.LastUpdatedTime).TotalSeconds }
+  if ($tocando -and $tl.LastUpdatedTime.Year -ge 2000) {
+    $delta = ([DateTimeOffset]::UtcNow - $tl.LastUpdatedTime).TotalSeconds
+    if ($delta -gt 0) { $pos += $delta }
+  }
   if ($pos -lt 0) { $pos = 0.0 }
   if ($dur -gt 0 -and $pos -gt $dur) { $pos = $dur }
   return @{ vazio = $false; sessao = $s; props = $props; app = [string]$s.SourceAppUserModelId; titulo = [string]$props.Title; artista = [string]$props.Artist; album = [string]$props.AlbumTitle; tocando = $tocando; pos = [Math]::Round($pos, 1); dur = [Math]::Round($dur, 1) }
@@ -135,6 +138,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)
 $acum = New-Object System.IO.MemoryStream
 $leitor = $entrada.ReadAsync($buf, 0, $buf.Length)
 $proximaChecagem = [DateTime]::UtcNow
+$proximoVivo = [DateTime]::UtcNow.AddSeconds(20)
 $fim = $false
 while (-not $fim) {
   if ($leitor.IsCompleted) {
@@ -154,6 +158,10 @@ while (-not $fim) {
   if ([DateTime]::UtcNow -ge $proximaChecagem) {
     try { Verificar } catch { if ($env:MIDIA_DEBUG) { [Console]::Error.WriteLine($_.ToString()) } }
     $proximaChecagem = [DateTime]::UtcNow.AddSeconds(1)
+  }
+  if ([DateTime]::UtcNow -ge $proximoVivo) {
+    Out-Linha @{ tipo = 'vivo' }
+    $proximoVivo = [DateTime]::UtcNow.AddSeconds(20)
   }
   Start-Sleep -Milliseconds 100
 }

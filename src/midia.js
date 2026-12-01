@@ -9,6 +9,8 @@ import { fileURLToPath } from 'node:url';
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'midia.ps1');
 const COMANDOS = new Set(['tocarPausar', 'proxima', 'anterior']);
 const MAX_LINHA = 1024 * 1024; // capa em base64 cabe folgado (limite do ajudante: ~300 KB)
+const MAX_CAPA_B64 = 512 * 1024; // capa maior que isso é descartada
+const SILENCIO_MS = 60_000; // sem nenhuma linha do ajudante (nem batimento) por tanto tempo: reinicia
 const ATRASOS_MS = [1000, 2000, 5000, 10_000, 30_000];
 
 const INDISPONIVEL = Object.freeze({
@@ -34,6 +36,7 @@ export function createMidia({
   script = SCRIPT,
   atrasosMs = ATRASOS_MS,
   timeoutComandoMs = 5000,
+  silencioMs = SILENCIO_MS,
   agora = () => Date.now(),
 } = {}) {
   const ouvintes = [];
@@ -44,6 +47,7 @@ export function createMidia({
   let proc = null;
   let rodando = false;
   let timerReinicio = null;
+  let timerSilencio = null;
   let tentativa = 0;
   let proximoId = 1;
   const pendentes = new Map(); // id -> { resolve, timer }
@@ -64,7 +68,7 @@ export function createMidia({
     let versao = estado.capaVersao;
     if ('capa' in m) {
       let buf = null;
-      if (typeof m.capa === 'string' && m.capa) {
+      if (typeof m.capa === 'string' && m.capa && m.capa.length <= MAX_CAPA_B64) {
         try { buf = Buffer.from(m.capa, 'base64'); } catch { buf = null; }
         const tipo = buf && buf.length ? tipoDaImagem(buf) : null;
         if (tipo) tipoCapa = tipo; else buf = null;
@@ -106,6 +110,7 @@ export function createMidia({
     let m;
     try { m = JSON.parse(l); } catch { return; }
     if (!m || typeof m !== 'object' || Array.isArray(m)) return;
+    if (m.tipo === 'vivo') return;
     if (m.tipo === 'estado') { tentativa = 0; aoEstado(m); } else if (m.tipo === 'ok') aoRetorno(m, true);
     else if (m.tipo === 'erro') aoRetorno(m, false);
   }
@@ -116,6 +121,7 @@ export function createMidia({
 
   function aoCair(meu, motivo) {
     if (proc !== meu) return;
+    clearTimeout(timerSilencio);
     proc = null;
     capa = null;
     falharPendentes('mídia indisponível');
@@ -143,10 +149,21 @@ export function createMidia({
       return;
     }
     proc = filho;
+    const vigiar = () => {
+      clearTimeout(timerSilencio);
+      timerSilencio = setTimeout(() => {
+        if (proc !== filho) return;
+        seguro(() => filho.kill?.());
+        aoCair(filho, 'sem sinal');
+      }, silencioMs);
+      timerSilencio.unref?.();
+    };
+    vigiar();
     let resto = '';
     filho.stdout?.setEncoding?.('utf8');
     filho.stdout?.on?.('data', (d) => {
       if (proc !== filho) return;
+      vigiar();
       resto += String(d);
       let i = resto.indexOf('\n');
       while (i >= 0) {
@@ -174,6 +191,7 @@ export function createMidia({
     rodando = false;
     clearTimeout(timerReinicio);
     timerReinicio = null;
+    clearTimeout(timerSilencio);
     falharPendentes('mídia parada');
     const p = proc;
     proc = null;

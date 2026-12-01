@@ -217,3 +217,31 @@ test('ouvinte que lança não atrapalha os outros; cancelar inscrição funciona
   assert.equal(visto, 1);
   m.parar();
 });
+
+test('capa em base64 acima de ~512 KB é descartada', () => {
+  const { filhos, spawnFn } = fabrica();
+  const m = createMidia({ spawnFn, plataforma: 'win32' });
+  m.iniciar();
+  const grande = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(600 * 1024)]).toString('base64');
+  filhos[0].linha(estado({ capa: grande }));
+  assert.equal(m.get().temCapa, false);
+  assert.equal(m.capa(), null);
+  m.parar();
+});
+
+test('batimento "vivo" é aceito e o silêncio do ajudante o reinicia', async () => {
+  const { filhos, spawnFn } = fabrica();
+  const m = createMidia({ spawnFn, plataforma: 'win32', silencioMs: 60, atrasosMs: [10] });
+  m.iniciar();
+  filhos[0].linha(estado());
+  assert.equal(m.get().disponivel, true);
+  await esperar(40);
+  filhos[0].linha({ tipo: 'vivo' }); // renova o prazo
+  await esperar(40);
+  assert.equal(filhos.length, 1);
+  await esperar(120);
+  assert.equal(filhos[0].matou, true);
+  assert.ok(filhos.length >= 2); // subiu outro
+  assert.equal(m.get().disponivel, false);
+  m.parar();
+});

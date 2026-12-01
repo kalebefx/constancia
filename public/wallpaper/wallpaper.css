@@ -182,9 +182,9 @@ body {
 .mid-cheia { grid-template-rows: 0fr; opacity: 0 }
 .mid-dobra { min-height: 0; overflow: hidden }
 html:not(.editando) .pos[data-bloco="midia"]:hover .mid-curta,
-html:not(.editando) .pos[data-bloco="midia"]:focus-within .mid-curta { grid-template-rows: 0fr; opacity: 0 }
+html:not(.editando) .pos[data-bloco="midia"]:has(:focus-visible) .mid-curta { grid-template-rows: 0fr; opacity: 0 }
 html:not(.editando) .pos[data-bloco="midia"]:hover .mid-cheia,
-html:not(.editando) .pos[data-bloco="midia"]:focus-within .mid-cheia { grid-template-rows: 1fr; opacity: 1 }
+html:not(.editando) .pos[data-bloco="midia"]:has(:focus-visible) .mid-cheia { grid-template-rows: 1fr; opacity: 1 }
 
 .mid-linha { display: inline-flex; flex-direction: column; max-width: 100%; vertical-align: top }
 .mid-txt {
